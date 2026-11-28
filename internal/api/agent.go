@@ -259,6 +259,15 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
 		merged["d:"+k] = v
 	}
 	etag := store.CategoriesETag(merged)
+	var dndUntil *time.Time
+	ambientLevel := "sedang"
+	if s.ambient != nil {
+		if dndUntil, ambientLevel, err = s.ambient(r.Context()); err != nil {
+			s.log.Error("get ambient state failed", "err", err)
+			writeError(w, http.StatusInternalServerError, errInternal)
+			return
+		}
+	}
 	var ot any
 	if s.overtime != nil {
 		if ot, err = s.overtime.State(r.Context()); err != nil {
@@ -268,7 +277,8 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out := map[string]any{"form_override": override, "now": s.now(), "categories_etag": etag,
-		"project_blocklist": blocklist, "domain_blocklist": domBlock, "tegur_enabled": tegurOn, "overtime": ot}
+		"project_blocklist": blocklist, "domain_blocklist": domBlock, "tegur_enabled": tegurOn, "overtime": ot,
+		"dnd_until": dndUntil, "ambient_level": ambientLevel}
 	if r.URL.Query().Get("categories_etag") != etag { // the agent already has these mappings otherwise
 		out["app_categories"] = cats
 		out["domain_categories"] = domCats

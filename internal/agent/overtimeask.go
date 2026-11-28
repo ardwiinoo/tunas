@@ -162,8 +162,8 @@ func (a *Agent) askDue(now time.Time, cat string) (bool, string) {
 		return false, "not a work app"
 	case o.activeMinutes(now) < askMinActive:
 		return false, "not active enough"
-	case a.ambientBlocked(now):
-		return false, "do not disturb"
+	case !a.ambientOK(kindAskOvertime, now):
+		return false, "bubble budget, quiet hours or do-not-disturb"
 	}
 	if o.ask.Day == day && o.ask.Shown {
 		if o.ask.NextAt.IsZero() || now.Before(o.ask.NextAt) {
@@ -173,10 +173,10 @@ func (a *Agent) askDue(now time.Time, cat string) (bool, string) {
 	return true, ""
 }
 
-// ambientBlocked is the hook of the bubble budget and do-not-disturb (Fase
-// 12a): the question waits while it says true. Nil = never blocked.
-func (a *Agent) ambientBlocked(now time.Time) bool {
-	return a.AmbientBlocked != nil && a.AmbientBlocked(now)
+// ambientOK asks the bubble budget, quiet hours and do-not-disturb (ambient.go).
+func (a *Agent) ambientOK(kind string, now time.Time) bool {
+	ok, _ := a.AmbientCheck(kind, now)
+	return ok
 }
 
 func (a *Agent) overtimeQuestion(workEnd string, canSnooze bool) ChoiceAsk {
@@ -208,9 +208,12 @@ func (a *Agent) stepOvertime(ctx context.Context, now time.Time, idle bool, cat 
 	var out *ChoiceAsk
 	if !idle {
 		out = a.closeQuestion(now, prevActive)
+		if out != nil && !a.AmbientTake(ctx, kindAskClose, now) {
+			out = nil
+		}
 	}
 	if out == nil && !idle {
-		if ok, _ := a.askDue(now, cat); ok {
+		if ok, _ := a.askDue(now, cat); ok && a.AmbientTake(ctx, kindAskOvertime, now) {
 			q := a.overtimeQuestion(o.st.WorkEnd, o.ask.Snoozes < askMaxSnoozes)
 			out = &q
 			o.ask.Shown, o.ask.NextAt = true, time.Time{}
@@ -229,7 +232,7 @@ func (a *Agent) stepOvertime(ctx context.Context, now time.Time, idle bool, cat 
 // the first active sample after the gap; prevActive is the last activity before it.
 func (a *Agent) closeQuestion(now, prevActive time.Time) *ChoiceAsk {
 	o := &a.ovt
-	if !o.known || o.st.Open == nil || prevActive.IsZero() || now.Sub(prevActive) < closeGap || a.ambientBlocked(now) {
+	if !o.known || o.st.Open == nil || prevActive.IsZero() || now.Sub(prevActive) < closeGap || !a.ambientOK(kindAskClose, now) {
 		return nil
 	}
 	started, err := time.ParseInLocation("2006-01-02 15:04", o.st.Open.Date+" "+o.st.Open.Start, now.Location())
