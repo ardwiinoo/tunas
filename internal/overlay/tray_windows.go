@@ -249,6 +249,10 @@ func (o *Overlay) trayCommand(cmd int, info MenuInfo) {
 		o.p.OpenWorklog(0, now)
 		o.sync(now)
 		pSetForegroundWindow.Call(o.hwnd) //nolint:errcheck
+	case CmdWriteOvertime:
+		o.p.OpenChatWith("/lembur ", now)
+		o.sync(now)
+		pSetForegroundWindow.Call(o.hwnd) //nolint:errcheck
 	case CmdCharacter:
 		o.charHidden = !o.charHidden
 		o.saveState()

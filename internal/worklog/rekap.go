@@ -43,6 +43,11 @@ func (s *Service) Rekap(ctx context.Context, month time.Time) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "📊 Rekap worklog %s\n", MonthTitle(from))
 	fmt.Fprintf(&b, "Hari kerja: %d · terisi: %d · terlewat: %d\n", v.Workdays, v.Filled, len(v.Missing))
+	if s.ExtraRekap != nil {
+		if line := s.ExtraRekap(ctx, from); line != "" {
+			b.WriteString(line + "\n")
+		}
+	}
 	if len(v.Missing) > 0 {
 		var ds []string
 		for _, d := range v.Missing {

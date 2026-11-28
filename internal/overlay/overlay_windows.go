@@ -158,15 +158,16 @@ type ChatAPI interface {
 // Overlay is the on-screen character window and the tray icon.
 type Overlay struct {
 	// Set before Run.
-	CharacterOff bool               // tray only: overlay disabled in config.yaml
-	OnPause      func(bool)         // tray "Jeda pelacakan" toggled
-	OnProjects   func(bool)         // tray "Catat proyek editor" toggled
-	OnDomains    func(bool)         // tray "Catat domain situs" toggled
-	OnTegur      func(working bool) // the owner answered the distraction nudge
-	OnQuit       func()             // tray "Keluar"
-	LogPath      string             // tray "Buka log" ("" = disabled, e.g. --debug)
-	conn         atomic.Int32       // agent.ConnState, set from any goroutine
-	visible      atomic.Bool        // mirrors shown for State()
+	CharacterOff bool                  // tray only: overlay disabled in config.yaml
+	OnPause      func(bool)            // tray "Jeda pelacakan" toggled
+	OnProjects   func(bool)            // tray "Catat proyek editor" toggled
+	OnDomains    func(bool)            // tray "Catat domain situs" toggled
+	OnTegur      func(working bool)    // the owner answered the distraction nudge
+	OnChoice     func(kind, id string) // the owner answered a choice bubble (id "" = closed with Esc)
+	OnQuit       func()                // tray "Keluar"
+	LogPath      string                // tray "Buka log" ("" = disabled, e.g. --debug)
+	conn         atomic.Int32          // agent.ConnState, set from any goroutine
+	visible      atomic.Bool           // mirrors shown for State()
 
 	cfg      config.AgentOverlay
 	log      *slog.Logger
@@ -211,7 +212,10 @@ type Overlay struct {
 	cal   *Calendar
 	calCh chan calResult
 
-	tegurCh chan string // distraction nudges waiting for the UI thread
+	tegurCh    chan string     // distraction nudges waiting for the UI thread
+	choiceCh   chan ChoiceAsk  // choice questions waiting for the UI thread
+	choiceWait []pendingChoice // questions the bubble was too busy for, retried until they expire
+	chatCh     chan string     // texts to open the chat box with
 
 	// tray (UI thread)
 	paused     bool
@@ -245,7 +249,7 @@ func New(cfg config.AgentOverlay, chat ChatAPI, log *slog.Logger) (*Overlay, err
 	return &Overlay{
 		cfg: cfg, log: log, chat: chat, renderer: Procedural{},
 		formCh: make(chan forms.Output, 8), replyCh: make(chan chatResult, 1),
-		wlCh: make(chan agent.WorklogEvent, 4), wlResCh: make(chan worklogResult, 1), calCh: make(chan calResult, 4), tegurCh: make(chan string, 2),
+		wlCh: make(chan agent.WorklogEvent, 4), wlResCh: make(chan worklogResult, 1), calCh: make(chan calResult, 4), tegurCh: make(chan string, 2), choiceCh: make(chan ChoiceAsk, 4), chatCh: make(chan string, 2),
 		measure: Measurer(mf), scale: 1, visibleMs: visibleTick,
 	}, nil
 }
@@ -417,7 +421,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		if o.cal != nil {
 			return 0 // the card is closed with Esc or the hotkey, not by a stray click
 		}
-		if o.p.FocusWorklog(now) || o.p.FocusTegur(now) { // a click answers the worklog or nudge bubble: keys work now
+		if o.p.FocusWorklog(now) || o.p.FocusTegur(now) || o.p.FocusChoice(now) { // a click answers the worklog or nudge bubble: keys work now
 			pSetForegroundWindow.Call(hwnd) //nolint:errcheck
 		} else {
 			o.p.Dismiss(now)
@@ -458,6 +462,13 @@ func (o *Overlay) onChar(u uint16, now time.Time) {
 			o.p.Paste(text, now)
 			o.sync(now)
 		}
+		return
+	}
+	if o.p.State == ChoiceWait {
+		if kind, id, ok := o.p.ChoiceKey(rune(u), now); ok && o.OnChoice != nil {
+			o.OnChoice(kind, id)
+		}
+		o.sync(now)
 		return
 	}
 	if o.p.State == TegurAsk {
@@ -636,6 +647,8 @@ func (o *Overlay) tick(now time.Time) {
 	o.drainWorklog(now)
 	o.drainCalendar(now)
 	o.drainTegur(now)
+	o.drainChoice(now)
+	o.drainChat(now)
 	o.trayTick()
 	o.p.Tick(now)
 	if o.p.KeysWanted() && !wasKeys { // a proposal, or the text box back after a failure

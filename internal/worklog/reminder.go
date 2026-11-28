@@ -69,6 +69,11 @@ func (r *Reminder) LoadSettings(ctx context.Context) (ReminderSettings, error) {
 	if _, err := db.GetSetting(ctx, KeyTimes, &st.Times); err != nil {
 		return st, err
 	}
+	wh, err := r.Svc.WorkHours(ctx)
+	if err != nil {
+		return st, err
+	}
+	st.Closing = closingFromEnd(wh.End) // work.end + 30 min unless the owner set /worklog penutup
 	if _, err := db.GetSetting(ctx, KeyClosing, &st.Closing); err != nil {
 		return st, err
 	}

@@ -202,3 +202,14 @@ func DeriveID(parent string, idx int) string {
 	sum[8] = sum[8]&0x3f | 0x80 // RFC 4122 variant
 	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
 }
+
+// Marker reads a date word ("kemarin", "hari ini", "YYYY-MM-DD"); ok=false
+// when s is not one. Other commands (/lembur) share it so every command
+// reads dates the same way.
+func Marker(s string, today time.Time) (time.Time, bool) { return marker(s, today) }
+
+// InlineMarker reads a leading date word followed by more text
+// ("kemarin 19:00-22:30 ..."), returning the date and the rest.
+func InlineMarker(s string, today time.Time) (time.Time, string, bool) {
+	return inlineMarker(strings.TrimSpace(s), today)
+}

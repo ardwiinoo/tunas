@@ -36,9 +36,11 @@ import (
 	"github.com/ardwiinoo/tunas/internal/forms"
 	"github.com/ardwiinoo/tunas/internal/ghbackup"
 	"github.com/ardwiinoo/tunas/internal/holidays"
+	"github.com/ardwiinoo/tunas/internal/lembur"
 	"github.com/ardwiinoo/tunas/internal/llm"
 	"github.com/ardwiinoo/tunas/internal/llmstats"
 	"github.com/ardwiinoo/tunas/internal/ops"
+	"github.com/ardwiinoo/tunas/internal/overtime"
 	"github.com/ardwiinoo/tunas/internal/projreport"
 	"github.com/ardwiinoo/tunas/internal/reminders"
 	"github.com/ardwiinoo/tunas/internal/search"
@@ -213,6 +215,9 @@ func serve() error {
 		log.Info("worklog GitHub backup off (GITHUB_BACKUP_TOKEN/GITHUB_BACKUP_REPO empty)")
 	}
 	wl.OnSaved = rem.OnSaved
+	lemSvc := &lembur.Service{WL: wl, Send: wl.Send, SendDoc: wl.SendDoc}
+	wl.ExtraPending = lemSvc.PendingText
+	wl.ExtraRekap = func(ctx context.Context, month time.Time) string { return lemSvc.RekapLine(ctx, month) }
 	wl.ExtraCommand = func(ctx context.Context, cmd, args string) (bot.Reply, bool) {
 		if cmd == "worklog" {
 			return rem.Command(ctx, args), true
@@ -247,6 +252,8 @@ func serve() error {
 				return bot.Reply{Text: "Maaf, ada gangguan di server. Coba lagi sebentar."}, true
 			}
 			return r, true
+		case "lembur":
+			return lemSvc.Command(ctx, args), true
 		case "tegur":
 			return bot.Reply{Text: tegurCommand(ctx, db, args, log)}, true
 		case "laporan":
@@ -315,6 +322,9 @@ func serve() error {
 			}
 			return cardReply(c)
 		}
+		if r, ok := lemSvc.Callback(ctx, data); ok {
+			return r
+		}
 		if r, ok := wl.Callback(ctx, data); ok {
 			return r
 		}
@@ -328,7 +338,7 @@ func serve() error {
 			Calendar: calendarAPI{wl},
 			Notify:   func(ctx context.Context, text string) error { return tgBot.NotifyOwner(ctx, text) },
 			Command: func(ctx context.Context, cmd, args string) (string, bool) {
-				return laptopCommand(ctx, cmd, args, cmds, statusSvc, appsSvc, domainSvc, wl, cfg.Location)
+				return laptopCommand(ctx, cmd, args, cmds, statusSvc, appsSvc, domainSvc, wl, lemSvc, cfg.Location)
 			},
 			// the bubble uses the same pipeline as Telegram (intent, fixed
 			// queries, confirmation), plus "cari ..." for web search
@@ -353,8 +363,9 @@ func serve() error {
 				r, err := asst.Handle(ctx, f, text, hist)
 				return api.ChatResult{Reply: r.Text, ConfirmID: assist.ConfirmID(r)}, err
 			},
-			Confirm: asst.Confirm,
-			Worklog: worklogAPI{svc: wl, rem: rem},
+			Confirm:  asst.Confirm,
+			Worklog:  worklogAPI{svc: wl, rem: rem},
+			Overtime: overtimeAPI{lemSvc},
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -396,6 +407,7 @@ func serve() error {
 		Notify: func(ctx context.Context, text string) error { return tgBot.NotifyOwner(ctx, text) }}
 	wg.Go(func() { hol.Run(ctx) })
 	wg.Go(func() { rem.Run(ctx) })
+	wg.Go(func() { lemSvc.Run(ctx) })
 	if backup != nil {
 		wg.Go(func() { backup.Run(ctx) })
 	}
@@ -765,7 +777,7 @@ func (c calendarAPI) Delete(ctx context.Context, id int64) error {
 
 // laptopCommand runs a slash command from the laptop's bubble and returns its text.
 func laptopCommand(ctx context.Context, cmd, args string, cmds *bot.Commands, st *status.Service, ap *apps.Service,
-	dom *domaincmd.Service, wl *worklog.Service, loc *time.Location) (string, bool) {
+	dom *domaincmd.Service, wl *worklog.Service, lem *lembur.Service, loc *time.Location) (string, bool) {
 	const maxText = 3500
 	var text string
 	switch cmd {
@@ -787,6 +799,13 @@ func laptopCommand(ctx context.Context, cmd, args string, cmds *bot.Commands, st
 			return "", false
 		}
 		text = t
+	case "lembur":
+		if !overtime.IsView(args) {
+			return "", false // writes go through the queue (POST /v1/agent/overtime)
+		}
+		text = lem.Command(ctx, args).Text
+	case "jamkerja":
+		text = wl.JamKerja(ctx, args)
 	case "rekap":
 		month := time.Now().In(loc)
 		if f := strings.Fields(args); len(f) > 0 {
@@ -835,3 +854,41 @@ func tegurCommand(ctx context.Context, db *store.DB, args string, log *slog.Logg
 	}
 	return "Pakai: /tegur on|off"
 }
+
+// overtimeAPI adapts the overtime service to the laptop endpoints (PRD 6.12).
+type overtimeAPI struct{ svc *lembur.Service }
+
+func overtimeErr(err error) error {
+	var bad *worklog.InputError
+	switch {
+	case errors.As(err, &bad):
+		return &api.WorklogInputError{Reason: bad.Reason}
+	case errors.Is(err, lembur.ErrGone):
+		return api.ErrCalendarGone
+	}
+	return err
+}
+
+func (o overtimeAPI) Do(ctx context.Context, clientID, text, date string, at time.Time) (api.OvertimeSaved, error) {
+	r, err := o.svc.AgentDo(ctx, lembur.AgentReq{ClientID: clientID, Text: text, Date: date, At: at})
+	if err != nil {
+		return api.OvertimeSaved{}, overtimeErr(err)
+	}
+	return api.OvertimeSaved{ID: r.ID, Text: r.Text, Duplicate: r.Duplicate}, nil
+}
+
+func (o overtimeAPI) Month(ctx context.Context, m string) (any, error) {
+	v, err := o.svc.AgentMonth(ctx, m)
+	return v, overtimeErr(err)
+}
+
+func (o overtimeAPI) Edit(ctx context.Context, id int64, text string) (string, error) {
+	s, err := o.svc.AgentEdit(ctx, id, text)
+	return s, overtimeErr(err)
+}
+
+func (o overtimeAPI) Delete(ctx context.Context, id int64) error {
+	return overtimeErr(o.svc.AgentDelete(ctx, id))
+}
+
+func (o overtimeAPI) State(ctx context.Context) (any, error) { return o.svc.AgentState(ctx) }

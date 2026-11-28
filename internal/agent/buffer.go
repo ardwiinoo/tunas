@@ -59,6 +59,13 @@ create table if not exists worklog_queue (   -- worklog entries written on the l
   prompt_id integer not null default 0,
   created_at integer not null                -- unix seconds
 );
+create table if not exists overtime_queue (   -- /lembur commands written on the laptop, until the server confirms
+  client_id text primary key,                -- UUID: resending is harmless (server is idempotent)
+  text text not null,                        -- what followed /lembur
+  entry_date text not null,                  -- YYYY-MM-DD, the local day it was typed
+  at integer not null,                       -- unix seconds it was typed (the "now" of mulai/selesai)
+  created_at integer not null
+);
 `
 
 // OpenBuffer opens (or creates) the buffer database.
@@ -337,4 +344,45 @@ func (b *Buffer) PruneDomains(ctx context.Context, cutoff time.Time) (int64, err
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+// OvertimeItem is a /lembur command waiting to reach the server.
+type OvertimeItem struct {
+	ClientID string    `json:"client_id"`
+	Text     string    `json:"text"`
+	Date     string    `json:"date"`
+	At       time.Time `json:"at"`
+}
+
+// QueueOvertime stores a command before it is sent.
+func (b *Buffer) QueueOvertime(ctx context.Context, it OvertimeItem) error {
+	_, err := b.db.ExecContext(ctx, `insert or ignore into overtime_queue(client_id, text, entry_date, at, created_at)
+		values(?, ?, ?, ?, ?)`, it.ClientID, it.Text, it.Date, it.At.Unix(), it.At.Unix())
+	return err
+}
+
+// PendingOvertime lists queued commands, oldest first.
+func (b *Buffer) PendingOvertime(ctx context.Context) ([]OvertimeItem, error) {
+	rows, err := b.db.QueryContext(ctx, `select client_id, text, entry_date, at from overtime_queue order by created_at, rowid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []OvertimeItem
+	for rows.Next() {
+		var it OvertimeItem
+		var ts int64
+		if err := rows.Scan(&it.ClientID, &it.Text, &it.Date, &ts); err != nil {
+			return nil, err
+		}
+		it.At = time.Unix(ts, 0)
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// DoneOvertime removes a command the server confirmed (or rejected for good).
+func (b *Buffer) DoneOvertime(ctx context.Context, clientID string) error {
+	_, err := b.db.ExecContext(ctx, `delete from overtime_queue where client_id = ?`, clientID)
+	return err
 }

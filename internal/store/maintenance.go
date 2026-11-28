@@ -37,6 +37,7 @@ var exportQueries = []struct{ name, sql string }{
 		select id, name, last_seen_at, revoked_at, created_at from devices) d`},
 	{"settings", `select coalesce(json_object_agg(key, value), '{}') from settings`},
 	{"llm_usage", `select coalesce(json_agg(u order by day), '[]') from llm_usage u`},
+	{"overtime_entries", `select coalesce(json_agg(o order by id), '[]') from overtime_entries o`},
 }
 
 // Export writes a JSON document with all owner data to w. Activity is

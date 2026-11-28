@@ -259,8 +259,16 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
 		merged["d:"+k] = v
 	}
 	etag := store.CategoriesETag(merged)
+	var ot any
+	if s.overtime != nil {
+		if ot, err = s.overtime.State(r.Context()); err != nil {
+			s.log.Error("get overtime state failed", "err", err)
+			writeError(w, http.StatusInternalServerError, errInternal)
+			return
+		}
+	}
 	out := map[string]any{"form_override": override, "now": s.now(), "categories_etag": etag,
-		"project_blocklist": blocklist, "domain_blocklist": domBlock, "tegur_enabled": tegurOn}
+		"project_blocklist": blocklist, "domain_blocklist": domBlock, "tegur_enabled": tegurOn, "overtime": ot}
 	if r.URL.Query().Get("categories_etag") != etag { // the agent already has these mappings otherwise
 		out["app_categories"] = cats
 		out["domain_categories"] = domCats

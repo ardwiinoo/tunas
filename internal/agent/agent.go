@@ -56,6 +56,14 @@ type Agent struct {
 	OnConn func(ConnState)
 	// OnNudge shows the distraction nudge (a question with two answers).
 	OnNudge func(text string)
+	// OnAsk shows a question with keyed answers (the overtime question); OnOpenChat
+	// opens the chat box with text typed in; OnNote shows a short note.
+	OnAsk      func(ChoiceAsk)
+	OnOpenChat func(text string)
+	OnNote     func(text string)
+	// AmbientBlocked reports whether a bubble nobody asked for must wait (the
+	// bubble budget, quiet hours and do-not-disturb of Fase 12a). Nil = never.
+	AmbientBlocked func(now time.Time) bool
 	// Version is reported in the heartbeat.
 	Version string
 	// RetryBase is the first retry delay of the event loop (default 5s).
@@ -83,6 +91,7 @@ type Agent struct {
 	stats       statsState
 	cats        categoryState
 	nudge       nudgeState
+	ovt         overtimeAsker
 	proj        projectState
 	dom         domainState
 	lastIdle    time.Duration // idle time at the last sample
@@ -205,6 +214,9 @@ func (a *Agent) SampleOnce(ctx context.Context, interval time.Duration) error {
 	}
 	if !a.Paused() {
 		a.stepNudge(now, interval, cat, key, idle)
+	}
+	if !a.Paused() {
+		a.stepOvertime(ctx, now, idle, cat)
 	}
 
 	a.mu.Lock()
