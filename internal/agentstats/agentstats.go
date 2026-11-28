@@ -23,13 +23,14 @@ var overlayStates = map[string]bool{"": true, "off": true, "hidden": true, "visi
 
 // Stats is one sample of the agent process (only itself, never other processes).
 type Stats struct {
-	TS         int64   `json:"ts"`      // unix seconds of the sample
-	Version    string  `json:"v"`       // agent build, e.g. "main-86a5e8c"
-	UptimeS    int64   `json:"up"`      // seconds since the agent started
-	PrivateMB  float64 `json:"priv_mb"` // private bytes: the "Memory" column of Task Manager
-	PeakPrivMB float64 `json:"peak_mb"` // highest private bytes since the previous heartbeat
-	WorkingMB  float64 `json:"ws_mb"`   // working set
-	CPUPct     float64 `json:"cpu"`     // average since the previous sample, share of the whole machine
+	TS         int64   `json:"ts"`                  // unix seconds of the sample
+	Version    string  `json:"v"`                   // agent build, e.g. "main-86a5e8c"
+	UptimeS    int64   `json:"up"`                  // seconds since the agent started
+	PrivateMB  float64 `json:"priv_mb"`             // private working set: the "Memory" column of Task Manager (the target is about this)
+	CommitMB   float64 `json:"commit_mb,omitempty"` // commit charge (private bytes); mostly reserved, not in RAM
+	PeakPrivMB float64 `json:"peak_mb"`             // highest private working set since the previous heartbeat
+	WorkingMB  float64 `json:"ws_mb"`               // working set
+	CPUPct     float64 `json:"cpu"`                 // average since the previous sample, share of the whole machine
 	Goroutines int     `json:"gor"`
 	QueueAct   int     `json:"q_act"`  // activity buckets waiting to sync
 	QueueWL    int     `json:"q_wl"`   // worklog entries waiting to sync
@@ -56,7 +57,7 @@ func (s Stats) Validate() error {
 		return bad("version")
 	case s.UptimeS < 0 || s.UptimeS > 10*365*86400:
 		return bad("uptime")
-	case !inRange(s.PrivateMB, 0, 1<<20) || !inRange(s.PeakPrivMB, 0, 1<<20) || !inRange(s.WorkingMB, 0, 1<<20):
+	case !inRange(s.PrivateMB, 0, 1<<20) || !inRange(s.CommitMB, 0, 1<<20) || !inRange(s.PeakPrivMB, 0, 1<<20) || !inRange(s.WorkingMB, 0, 1<<20):
 		return bad("memory")
 	case !inRange(s.CPUPct, 0, 100):
 		return bad("cpu")

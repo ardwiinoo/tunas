@@ -13,5 +13,5 @@ func NewProcReader() ProcReader { return goProc{} }
 func (goProc) Read() (ProcSample, error) {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
-	return ProcSample{PrivateBytes: ms.Sys, WorkingSet: ms.HeapInuse}, nil
+	return ProcSample{PrivateBytes: ms.Sys, CommitBytes: ms.Sys, WorkingSet: ms.HeapInuse}, nil
 }

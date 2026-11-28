@@ -193,6 +193,9 @@ func (d Data) laptopLines(detail bool) []string {
 		if detail {
 			out = append(out, fmt.Sprintf("   Working set %s MB · puncak %s MB · goroutine %d · naik %s",
 				num(s.WorkingMB, 0), num(s.PeakPrivMB, 0), s.Goroutines, Uptime(s.UptimeS)))
+			if s.CommitMB > 0 {
+				out = append(out, fmt.Sprintf("   Commit %s MB (dicadangkan dari sistem, sebagian besar bukan RAM)", num(s.CommitMB, 0)))
+			}
 			if s.LastErr != "" {
 				out = append(out, "   Kegagalan terakhir: "+errWords[s.LastErr])
 			}
