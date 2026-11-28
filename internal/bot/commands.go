@@ -57,6 +57,8 @@ const helpText = `Halo, aku Tunas 🌱
 /libur [YYYY-MM-DD] — tandai libur (tanpa pengingat); /kerja [YYYY-MM-DD] — tandai hari kerja
 /worklog [on|off|jam 10:30,13:30,16:30|penutup 17:30|sync] — pengingat dan cadangan worklog
 /rekap [YYYY-MM] [ai] — rekap worklog bulanan
+/lembur 19:00-22:30 [catatan] — catat lembur; /lembur (rekap bulan ini), mulai, selesai, batal
+/jamkerja [08:00-17:00] — jam kerja (dipakai penutup worklog dan fitur lain)
 /domain [hari|minggu] — waktu per situs (hanya nama domain); /domain <situs> <kategori>|blok|hapus
 /proyek [hari|minggu|bulan] — waktu per proyek coding; /proyek alias|blok|hapus <nama>
 /laporan [on|off|jam HH:MM|sekarang] — laporan akhir hari

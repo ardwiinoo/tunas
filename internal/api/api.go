@@ -30,6 +30,7 @@ type Server struct {
 	summary  func(ctx context.Context) (string, error)
 	calendar Calendar
 	command  CommandFunc
+	overtime Overtime
 	notify   func(ctx context.Context, text string) error // security warnings to the owner (optional)
 	watch    authWatch
 
@@ -59,6 +60,8 @@ type Options struct {
 	// Notify sends a security warning to the owner (new client address, token
 	// expiring, many failed authentications). Optional.
 	Notify func(ctx context.Context, text string) error
+	// Overtime serves the overtime endpoints (Fase 10). Optional.
+	Overtime Overtime
 }
 
 // New builds the HTTP handler.
@@ -71,7 +74,7 @@ func New(log *slog.Logger, o Options) *Server {
 	}
 	s := &Server{log: log, db: o.DB, now: o.Now, mux: http.NewServeMux(),
 		rl: newRateLimiter(o.RatePerMinute, o.RateBurst, o.Now), chat: o.Chat, confirm: o.Confirm, worklog: o.Worklog, summary: o.StatusSummary,
-		calendar: o.Calendar, command: o.Command, notify: o.Notify}
+		calendar: o.Calendar, command: o.Command, notify: o.Notify, overtime: o.Overtime}
 	s.mux.HandleFunc("GET /healthz", s.healthz)
 	s.routes()
 	return s
@@ -94,6 +97,7 @@ func (s *Server) routes() {
 	s.registerAgentRoutes(v1)
 	s.registerWorklogRoutes(v1)
 	s.registerCalendarRoutes(v1)
+	s.registerOvertimeRoutes(v1)
 }
 
 // healthz reports "ok" when the server (and its database, if configured) works.

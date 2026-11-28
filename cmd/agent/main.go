@@ -20,6 +20,7 @@ import (
 	"github.com/ardwiinoo/tunas/internal/agent"
 	"github.com/ardwiinoo/tunas/internal/config"
 	"github.com/ardwiinoo/tunas/internal/overlay"
+	"github.com/ardwiinoo/tunas/internal/overtime"
 	"github.com/ardwiinoo/tunas/internal/projects"
 	"github.com/ardwiinoo/tunas/modes"
 )
@@ -261,6 +262,9 @@ func run(cfgPath string, debug, background bool) error {
 	}
 	a.OnNudge = ov.Nudge
 	ov.OnTegur = a.TegurAnswer
+	a.OnAsk = ov.Ask
+	a.OnOpenChat = ov.OpenChat
+	ov.OnChoice = func(kind, id string) { go a.AnswerChoice(ctx, kind, id) }
 	exe, _ := os.Executable()
 	ov.SetTray(overlay.TrayOptions{
 		Host: &host{token: uiState.ExtensionToken, a: a, client: client, statePath: statePath, log: log,
@@ -320,6 +324,13 @@ func (h *host) ExtensionToken() string { return h.token }
 func (h *host) Calendar() overlay.CalendarSource { return calSource{h.cal, h.a} }
 
 func (h *host) Command(ctx context.Context, cmd, args string) (agent.CommandResult, error) {
+	if cmd == "lembur" && !overtime.IsView(args) { // writes keep working offline: queue first, send after
+		res, err := h.a.WriteOvertime(ctx, args)
+		if err != nil {
+			return agent.CommandResult{}, err
+		}
+		return agent.CommandResult{Kind: "text", Text: res.Show()}, nil
+	}
 	return h.client.RunCommand(ctx, cmd, args)
 }
 
