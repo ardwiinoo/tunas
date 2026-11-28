@@ -42,6 +42,7 @@ import (
 	"github.com/ardwiinoo/tunas/internal/ops"
 	"github.com/ardwiinoo/tunas/internal/overtime"
 	"github.com/ardwiinoo/tunas/internal/projreport"
+	"github.com/ardwiinoo/tunas/internal/quiet"
 	"github.com/ardwiinoo/tunas/internal/reminders"
 	"github.com/ardwiinoo/tunas/internal/search"
 	"github.com/ardwiinoo/tunas/internal/status"
@@ -215,6 +216,7 @@ func serve() error {
 		log.Info("worklog GitHub backup off (GITHUB_BACKUP_TOKEN/GITHUB_BACKUP_REPO empty)")
 	}
 	wl.OnSaved = rem.OnSaved
+	quietSvc := &quiet.Service{DB: db, Loc: cfg.Location, Now: time.Now}
 	lemSvc := &lembur.Service{WL: wl, Send: wl.Send, SendDoc: wl.SendDoc}
 	wl.ExtraPending = lemSvc.PendingText
 	wl.ExtraRekap = func(ctx context.Context, month time.Time) string { return lemSvc.RekapLine(ctx, month) }
@@ -254,6 +256,10 @@ func serve() error {
 			return r, true
 		case "lembur":
 			return lemSvc.Command(ctx, args), true
+		case "dnd":
+			return bot.Reply{Text: quietSvc.DND(ctx, args)}, true
+		case "cerewet":
+			return bot.Reply{Text: quietSvc.Cerewet(ctx, args)}, true
 		case "tegur":
 			return bot.Reply{Text: tegurCommand(ctx, db, args, log)}, true
 		case "laporan":
@@ -338,7 +344,7 @@ func serve() error {
 			Calendar: calendarAPI{wl},
 			Notify:   func(ctx context.Context, text string) error { return tgBot.NotifyOwner(ctx, text) },
 			Command: func(ctx context.Context, cmd, args string) (string, bool) {
-				return laptopCommand(ctx, cmd, args, cmds, statusSvc, appsSvc, domainSvc, wl, lemSvc, cfg.Location)
+				return laptopCommand(ctx, cmd, args, cmds, statusSvc, appsSvc, domainSvc, wl, lemSvc, quietSvc, cfg.Location)
 			},
 			// the bubble uses the same pipeline as Telegram (intent, fixed
 			// queries, confirmation), plus "cari ..." for web search
@@ -366,6 +372,17 @@ func serve() error {
 			Confirm:  asst.Confirm,
 			Worklog:  worklogAPI{svc: wl, rem: rem},
 			Overtime: overtimeAPI{lemSvc},
+			Ambient: func(ctx context.Context) (*time.Time, string, error) {
+				u, err := quietSvc.Until(ctx)
+				if err != nil {
+					return nil, "", err
+				}
+				lv, err := quietSvc.Level(ctx)
+				if u.IsZero() {
+					return nil, lv, err
+				}
+				return &u, lv, err
+			},
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -777,7 +794,7 @@ func (c calendarAPI) Delete(ctx context.Context, id int64) error {
 
 // laptopCommand runs a slash command from the laptop's bubble and returns its text.
 func laptopCommand(ctx context.Context, cmd, args string, cmds *bot.Commands, st *status.Service, ap *apps.Service,
-	dom *domaincmd.Service, wl *worklog.Service, lem *lembur.Service, loc *time.Location) (string, bool) {
+	dom *domaincmd.Service, wl *worklog.Service, lem *lembur.Service, qt *quiet.Service, loc *time.Location) (string, bool) {
 	const maxText = 3500
 	var text string
 	switch cmd {
@@ -806,6 +823,10 @@ func laptopCommand(ctx context.Context, cmd, args string, cmds *bot.Commands, st
 		text = lem.Command(ctx, args).Text
 	case "jamkerja":
 		text = wl.JamKerja(ctx, args)
+	case "dnd":
+		text = qt.DND(ctx, args)
+	case "cerewet":
+		text = qt.Cerewet(ctx, args)
 	case "rekap":
 		month := time.Now().In(loc)
 		if f := strings.Fields(args); len(f) > 0 {

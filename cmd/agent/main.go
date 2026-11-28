@@ -260,6 +260,7 @@ func run(cfgPath string, debug, background bool) error {
 		a.SetDomains(on)
 		br.Set(on)
 	}
+	a.Notify = agent.SystemNotifyState() // full screen and presentation hold ambient bubbles back (Fase 12a)
 	a.OnNudge = ov.Nudge
 	ov.OnTegur = a.TegurAnswer
 	a.OnAsk = ov.Ask
@@ -275,7 +276,9 @@ func run(cfgPath string, debug, background bool) error {
 	})
 	a.OnWorklogQueue = ov.SetWorklogQueue
 	a.OnWorklog = func(e agent.WorklogEvent) {
-		if agent.ShowWorklogBubble(e, a.IdleFor(), a.CurrentForm().Form, cfg.WorklogBubbleInFocus) {
+		if why := a.DNDReason(time.Now()); why != "" {
+			log.Info("worklog bubble skipped (do not disturb); Telegram has it", "prompt", e.PromptID, "why", why)
+		} else if agent.ShowWorklogBubble(e, a.IdleFor(), a.CurrentForm().Form, cfg.WorklogBubbleInFocus) {
 			ov.WorklogEvent(e)
 		} else {
 			log.Info("worklog bubble skipped (idle, tidur, fokus or stale); Telegram has it", "prompt", e.PromptID)
@@ -353,3 +356,9 @@ func (h *host) SaveState(st agent.UIState) {
 		h.log.Warn("state.json not saved", "err", err)
 	}
 }
+
+func (h *host) DND() time.Time { return h.a.DNDUntil(time.Now()) }
+
+func (h *host) StartDND(kind string) { h.a.StartDND(context.Background(), kind, time.Now()) }
+
+func (h *host) StopDND() bool { return h.a.ClearLocalDND(context.Background(), time.Now()) }

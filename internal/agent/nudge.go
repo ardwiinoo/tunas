@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -59,6 +60,9 @@ func (a *Agent) stepNudge(now time.Time, dt time.Duration, cat, key string, idle
 		text = NudgeText(key, a.nudge.n.Streak())
 	}
 	a.nudge.mu.Unlock()
+	if fire && !a.AmbientTake(context.Background(), "tegur", now) {
+		fire = false // the budget, quiet hours or do-not-disturb say not now
+	}
 	if fire && a.OnNudge != nil {
 		a.Log.Info("distraction nudge", "key", key)
 		a.OnNudge(text)

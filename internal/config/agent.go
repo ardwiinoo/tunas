@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -30,6 +31,23 @@ type Agent struct {
 	Projects              AgentProjects       `yaml:"projects"`
 	Extension             AgentExtension      `yaml:"extension"`
 	TLS                   AgentTLS            `yaml:"tls"`
+	Ambient               AgentAmbient        `yaml:"ambient"`
+}
+
+// AgentAmbient limits the bubbles nobody asked for (Fase 12a): a daily budget,
+// quiet hours and do-not-disturb. The budget level itself (/cerewet) comes
+// from the server.
+type AgentAmbient struct {
+	QuietStart string `yaml:"quiet_start"` // HH:MM, no ambient bubbles from here ...
+	QuietEnd   string `yaml:"quiet_end"`   // ... until here (may cross midnight)
+	BudgetLow  int    `yaml:"budget_low"`  // bubbles per day for /cerewet rendah
+	BudgetMid  int    `yaml:"budget_mid"`  // ... sedang (default)
+	BudgetHigh int    `yaml:"budget_high"` // ... tinggi
+	// DNDApps hold ambient bubbles while one is the active app. A ":slideshow"
+	// suffix means only while Windows reports a full-screen or presentation state.
+	DNDApps []string `yaml:"dnd_apps"`
+	// ReminderHoldMinutes is how long a due reminder waits during do-not-disturb.
+	ReminderHoldMinutes int `yaml:"reminder_hold_minutes"`
 }
 
 // DefaultExtensionID is the id of the extension in this repository's
@@ -134,6 +152,9 @@ func DefaultAgent() *Agent {
 		Bubble:     AgentBubble{IdleCloseSeconds: 60},
 		Speech:     AgentSpeech{MsPerChar: 40, MinSeconds: 2, MaxSeconds: 8},
 		Projects:   AgentProjects{Editors: projects.DefaultEditors()},
+		Ambient: AgentAmbient{QuietStart: "22:00", QuietEnd: "06:00", BudgetLow: 3, BudgetMid: 8, BudgetHigh: 15,
+			DNDApps:             []string{"Zoom.exe", "Teams.exe", "ms-teams.exe", "Webex.exe", "CiscoCollabHost.exe", "obs64.exe", "obs32.exe", "POWERPNT.EXE:slideshow"},
+			ReminderHoldMinutes: 30},
 		Extension: AgentExtension{Port: 47821, IDs: []string{DefaultExtensionID},
 			Browsers: []string{"chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe"}},
 	}
@@ -229,6 +250,7 @@ func (c *Agent) Validate() error {
 	if n := c.Bubble.IdleCloseSeconds; n < 10 || n > 600 {
 		errs = append(errs, errors.New("bubble.idle_close_seconds must be 10..600"))
 	}
+	errs = append(errs, c.Ambient.validate()...)
 	return errors.Join(errs...)
 }
 
@@ -295,4 +317,23 @@ func (f AgentForms) DistractCooldown() int {
 type AgentTLS struct {
 	ClientCert string `yaml:"client_cert"` // PEM file
 	ClientKey  string `yaml:"client_key"`  // PEM file (optional, see above)
+}
+
+func (a AgentAmbient) validate() []error {
+	var errs []error
+	for name, v := range map[string]string{"ambient.quiet_start": a.QuietStart, "ambient.quiet_end": a.QuietEnd} {
+		if _, err := time.Parse("15:04", v); err != nil {
+			errs = append(errs, fmt.Errorf("%s must be HH:MM", name))
+		}
+	}
+	if a.QuietStart == a.QuietEnd {
+		errs = append(errs, errors.New("ambient.quiet_start and quiet_end must differ"))
+	}
+	if !(1 <= a.BudgetLow && a.BudgetLow <= a.BudgetMid && a.BudgetMid <= a.BudgetHigh && a.BudgetHigh <= 50) {
+		errs = append(errs, errors.New("ambient: need 1 <= budget_low <= budget_mid <= budget_high <= 50"))
+	}
+	if a.ReminderHoldMinutes < 1 || a.ReminderHoldMinutes > 120 {
+		errs = append(errs, errors.New("ambient.reminder_hold_minutes must be 1..120"))
+	}
+	return errs
 }

@@ -31,7 +31,8 @@ type Server struct {
 	calendar Calendar
 	command  CommandFunc
 	overtime Overtime
-	notify   func(ctx context.Context, text string) error // security warnings to the owner (optional)
+	ambient  func(ctx context.Context) (until *time.Time, level string, err error) // /dnd and /cerewet (optional)
+	notify   func(ctx context.Context, text string) error                          // security warnings to the owner (optional)
 	watch    authWatch
 
 	statsMu   sync.Mutex
@@ -62,6 +63,9 @@ type Options struct {
 	Notify func(ctx context.Context, text string) error
 	// Overtime serves the overtime endpoints (Fase 10). Optional.
 	Overtime Overtime
+	// Ambient reads the do-not-disturb end and the bubble level for the laptop
+	// (Fase 12a). Optional.
+	Ambient func(ctx context.Context) (until *time.Time, level string, err error)
 }
 
 // New builds the HTTP handler.
@@ -74,7 +78,7 @@ func New(log *slog.Logger, o Options) *Server {
 	}
 	s := &Server{log: log, db: o.DB, now: o.Now, mux: http.NewServeMux(),
 		rl: newRateLimiter(o.RatePerMinute, o.RateBurst, o.Now), chat: o.Chat, confirm: o.Confirm, worklog: o.Worklog, summary: o.StatusSummary,
-		calendar: o.Calendar, command: o.Command, notify: o.Notify, overtime: o.Overtime}
+		calendar: o.Calendar, command: o.Command, notify: o.Notify, overtime: o.Overtime, ambient: o.Ambient}
 	s.mux.HandleFunc("GET /healthz", s.healthz)
 	s.routes()
 	return s

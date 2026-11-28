@@ -61,9 +61,9 @@ type Agent struct {
 	OnAsk      func(ChoiceAsk)
 	OnOpenChat func(text string)
 	OnNote     func(text string)
-	// AmbientBlocked reports whether a bubble nobody asked for must wait (the
-	// bubble budget, quiet hours and do-not-disturb of Fase 12a). Nil = never.
-	AmbientBlocked func(now time.Time) bool
+	// Notify reads the Windows notification state (full screen, presentation);
+	// nil = always normal. See ambient.go.
+	Notify NotifyStateSource
 	// Version is reported in the heartbeat.
 	Version string
 	// RetryBase is the first retry delay of the event loop (default 5s).
@@ -92,6 +92,8 @@ type Agent struct {
 	cats        categoryState
 	nudge       nudgeState
 	ovt         overtimeAsker
+	amb         ambientState
+	holdFrom    time.Time // since when a due reminder waits for do-not-disturb to end (a.mu)
 	proj        projectState
 	dom         domainState
 	lastIdle    time.Duration // idle time at the last sample
@@ -191,6 +193,7 @@ func (a *Agent) SampleOnce(ctx context.Context, interval time.Duration) error {
 	a.mu.Lock()
 	a.lastIdle = s.Idle
 	a.mu.Unlock()
+	a.noteForeground(s.App)
 	if s.App != "" && !a.Paused() {
 		cat = a.categoryOf(s.App)
 		secs := int(interval.Seconds())
