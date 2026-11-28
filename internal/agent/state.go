@@ -19,6 +19,7 @@ type UIState struct {
 	AutostartOffered bool `json:"autostart_offered"`
 	ProjectsEnabled  bool `json:"projects_enabled"` // "Catat proyek editor" (Fase 8f), off by default
 	DomainsEnabled   bool `json:"domains_enabled"`  // "Catat domain situs" (Fase 8c), off by default
+	CharacterAlways  bool `json:"character_always"` // "Karakter selalu tampil" (Fase 12c), off by default: the window is only up while there is something to show
 	// ExtensionToken authenticates the browser extension to the local bridge;
 	// made on first use, shown only by the tray item that copies it.
 	ExtensionToken string `json:"extension_token,omitempty"`

@@ -1,7 +1,6 @@
 package overlay
 
 import (
-	"fmt"
 	"image/color"
 
 	"github.com/ardwiinoo/tunas/internal/agent"
@@ -107,6 +106,9 @@ const (
 	CmdDND60
 	CmdDNDTomorrow
 	CmdDNDOff
+	CmdFocus
+	CmdWater
+	CmdAlwaysVisible
 	CmdCalendar
 	CmdClipboard
 	CmdMuteWorklog
@@ -128,65 +130,20 @@ type MenuItem struct {
 
 // MenuInfo is what the menu shows, read when it opens.
 type MenuInfo struct {
-	Status         string // "Tunas · online · sinkron 12 d lalu"
-	Queued         int    // worklog entries waiting to sync
-	AutostartAvail bool
-	AutostartOn    bool
-	AutostartStale bool // the Run value points at another exe
-	Paused         bool
-	WorklogBubbles bool
-	Projects       bool // "Catat proyek editor"
-	Domains        bool // "Catat domain situs"
-	CharacterShown bool
-	HasLog         bool
-	HasConfigDir   bool
-	DNDUntil       string // "HH:MM" while do-not-disturb is on, else ""
-}
-
-// TrayMenu builds the menu (PRD 8.4).
-func TrayMenu(i MenuInfo) []MenuItem {
-	items := []MenuItem{{Text: i.Status, Grayed: true}}
-	if i.Queued > 0 {
-		items = append(items, MenuItem{Text: fmt.Sprintf("%d catatan worklog menunggu sinkron", i.Queued), Grayed: true})
-	}
-	items = append(items, MenuItem{Sep: true})
-	if i.AutostartAvail {
-		items = append(items, MenuItem{ID: CmdAutostart, Text: "Jalankan saat Windows nyala", Checked: i.AutostartOn})
-		if i.AutostartStale {
-			items = append(items, MenuItem{ID: CmdAutostartFix, Text: "Perbarui path autostart (exe sudah pindah)"})
-		}
-	}
-	char := "Sembunyikan karakter"
-	if !i.CharacterShown {
-		char = "Tampilkan karakter"
-	}
-	var dnd []MenuItem
-	if i.DNDUntil != "" {
-		dnd = []MenuItem{{ID: CmdDNDOff, Text: "Matikan jangan ganggu (sampai " + i.DNDUntil + ")", Checked: true}}
-	}
-	items = append(items,
-		MenuItem{ID: CmdPause, Text: MenuPause, Checked: i.Paused},
-		MenuItem{ID: CmdWorklogBubbles, Text: "Pengingat worklog di layar", Checked: i.WorklogBubbles},
-		MenuItem{ID: CmdProjects, Text: "Catat proyek editor", Checked: i.Projects},
-		MenuItem{ID: CmdDomains, Text: "Catat domain situs", Checked: i.Domains},
-		MenuItem{ID: CmdCopyToken, Text: "Salin token ekstensi browser"},
-		MenuItem{ID: CmdWriteWorklog, Text: "Tulis worklog…"},
-		MenuItem{ID: CmdWriteOvertime, Text: "Catat lembur…"},
-		MenuItem{ID: CmdCalendar, Text: "Kalender worklog…"},
-		MenuItem{ID: CmdClipboard, Text: "Tulis worklog dari clipboard"},
-		MenuItem{ID: CmdMuteWorklog, Text: "Senyapkan worklog hari ini"},
-		MenuItem{ID: CmdDND30, Text: "Jangan ganggu 30 menit"},
-		MenuItem{ID: CmdDND60, Text: "Jangan ganggu 1 jam"},
-		MenuItem{ID: CmdDNDTomorrow, Text: "Jangan ganggu sampai besok"},
-	)
-	items = append(items, dnd...)
-	items = append(items,
-		MenuItem{ID: CmdStatus, Text: "Status…"},
-		MenuItem{ID: CmdCharacter, Text: char},
-		MenuItem{Sep: true},
-		MenuItem{ID: CmdLog, Text: MenuLog, Grayed: !i.HasLog},
-		MenuItem{ID: CmdConfigDir, Text: "Buka folder konfigurasi", Grayed: !i.HasConfigDir},
-		MenuItem{ID: CmdQuit, Text: MenuQuit},
-	)
-	return items
+	Status          string // "Tunas · online · sinkron 12 d lalu"
+	Queued          int    // worklog entries waiting to sync
+	AutostartAvail  bool
+	AutostartOn     bool
+	AutostartStale  bool // the Run value points at another exe
+	Paused          bool
+	WorklogBubbles  bool
+	Projects        bool // "Catat proyek editor"
+	Domains         bool // "Catat domain situs"
+	CharacterShown  bool
+	HasLog          bool
+	HasConfigDir    bool
+	CharacterAlways bool   // "Karakter selalu tampil"
+	FocusAvailable  bool   // the focus timer exists (Fase 12d)
+	GameOn          bool   // the watering game is on (Fase 12f)
+	DNDUntil        string // "HH:MM" while do-not-disturb is on, else ""
 }

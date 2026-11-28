@@ -129,15 +129,18 @@ type Presenter struct {
 	confirmID string // Confirm
 	confirmQ  string // Confirm: the interpretation shown to the owner
 
-	wlPrompt   int64     // WorklogAsk/WorklogInput: the reminder being answered (0 = none)
-	wlCount    int       // entries in the worklog being saved
-	wlFocused  bool      // WorklogAsk: clicked or Alt+Space, the keys work
-	wlGreet    string    // WorklogAsk: a greeting shown above the question
-	tegurText  string    // TegurAsk: the question
-	tegurKeys  bool      // TegurAsk: clicked or Alt+Space, the keys work
-	choice     ChoiceAsk // ChoiceWait: the question
-	choiceKeys bool      // ChoiceWait: clicked or Alt+Space, the keys work
-	hopAt      time.Time // a small hop after "Tersimpan ✓"
+	wlPrompt    int64             // WorklogAsk/WorklogInput: the reminder being answered (0 = none)
+	wlCount     int               // entries in the worklog being saved
+	wlFocused   bool              // WorklogAsk: clicked or Alt+Space, the keys work
+	wlGreet     string            // WorklogAsk: a greeting shown above the question
+	clickLines  []string          // sentences a click can bring up
+	clickPicker *agent.LinePicker // no repeat of the last three (made on the first click)
+	lastReact   time.Time         // the last reaction to a click
+	tegurText   string            // TegurAsk: the question
+	tegurKeys   bool              // TegurAsk: clicked or Alt+Space, the keys work
+	choice      ChoiceAsk         // ChoiceWait: the question
+	choiceKeys  bool              // ChoiceWait: clicked or Alt+Space, the keys work
+	hopAt       time.Time         // a small hop after "Tersimpan ✓"
 }
 
 // Timings and limits.

@@ -2,7 +2,10 @@
 
 package overlay
 
-import "time"
+import (
+	"math/rand/v2"
+	"time"
+)
 
 // choiceTTL is how long a question waits for a free bubble before it is dropped.
 const choiceTTL = 5 * time.Minute
@@ -95,4 +98,50 @@ func (o *Overlay) drainSay(now time.Time) {
 			return
 		}
 	}
+}
+
+// SetClickLines gives the sentences a click on the character can bring up.
+func (o *Overlay) SetClickLines(lines []string) { o.p.SetClickLines(lines) }
+
+// idleCharacter reports whether the character stays on screen with nothing to say
+// ("Karakter selalu tampil"), so that it can be clicked.
+func (o *Overlay) idleCharacter() bool {
+	return o.tray.State.CharacterAlways && !o.charHidden && !o.CharacterOff
+}
+
+// clickHit says what a mouse message at lp (client pixels) landed on.
+func (o *Overlay) clickHit(lp uintptr) Hit {
+	x, y := float64(int16(lp&0xFFFF))/o.scale, float64(int16(lp>>16))/o.scale
+	return o.scene.HitTest(x, y)
+}
+
+// reactToClick makes the character react to a left click (hop, blink or a line).
+func (o *Overlay) reactToClick(now time.Time) {
+	switch o.p.Click(now, rand.IntN) {
+	case ReactBlink:
+		o.motionAt = now // the idle wiggle includes a blink
+	case ReactNone:
+		return
+	}
+	o.sync(now)
+}
+
+// idleFrameInterval is how often the lone idle character is redrawn (a slow
+// sway does not need the 15 fps of a bubble being typed out).
+const idleFrameInterval = 150 * time.Millisecond
+
+// idleFrameSkipped reports whether this frame can be skipped: only the idle
+// character is up, nothing is moving because of a click or a form change.
+func (o *Overlay) idleFrameSkipped(now time.Time) bool {
+	if o.p.State != Idle || o.cal != nil || o.p.NoAnimations {
+		return false
+	}
+	if now.Sub(o.p.hopAt) < 2*HopFor || now.Sub(o.motionAt) < 1500*time.Millisecond || now.Sub(o.p.lastReact) < 1500*time.Millisecond {
+		return false
+	}
+	if now.Sub(o.lastIdleDraw) < idleFrameInterval {
+		return true
+	}
+	o.lastIdleDraw = now
+	return false
 }
