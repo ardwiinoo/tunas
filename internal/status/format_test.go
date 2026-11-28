@@ -127,6 +127,15 @@ func TestHostStatesAreSpelledOut(t *testing.T) {
 func TestDetailViews(t *testing.T) {
 	d := sampleData()
 	d.Laptops[0].Stats.LastErr = "timeout"
+	d.Laptops[0].Stats.CommitMB = 51
+	if out := d.Render(ViewAgent); !strings.Contains(out, "Commit 51 MB (dicadangkan dari sistem, sebagian besar bukan RAM)") {
+		t.Errorf("commit line missing: %s", out)
+	}
+	d.Laptops[0].Stats.CommitMB = 0
+	if out := d.Render(ViewAgent); strings.Contains(out, "Commit") {
+		t.Errorf("an old agent without commit_mb got a commit line: %s", out)
+	}
+	d.Laptops[0].Stats.CommitMB = 51
 	if out := d.Render(ViewAgent); !strings.Contains(out, "Working set 28 MB") || !strings.Contains(out, "Kegagalan terakhir: timeout") {
 		t.Errorf("agen:\n%s", out)
 	}

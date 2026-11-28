@@ -15,8 +15,9 @@ import (
 // ProcSample is the agent process's own resource use. Only this process:
 // the agent never lists or inspects other processes for statistics.
 type ProcSample struct {
-	PrivateBytes uint64        // private bytes: Task Manager's "Memory" column
-	WorkingSet   uint64        // working set
+	PrivateBytes uint64        // private working set: Task Manager's "Memory" column, the number the targets are about
+	CommitBytes  uint64        // commit charge (private bytes): reserved from the system, mostly not in RAM
+	WorkingSet   uint64        // working set (includes shared DLL pages)
 	CPUTime      time.Duration // user + kernel time since the process started
 }
 
@@ -69,6 +70,7 @@ func (a *Agent) SampleStats(ctx context.Context) {
 	}
 	st.prevCPU, st.prevAt = ps.CPUTime, now
 	priv := mb(ps.PrivateBytes)
+	commit := mb(ps.CommitBytes)
 	st.peakPriv = max(st.peakPriv, priv)
 
 	a.mu.Lock()
@@ -85,7 +87,7 @@ func (a *Agent) SampleStats(ctx context.Context) {
 	}
 	st.last = agentstats.Stats{
 		TS: now.Unix(), Version: a.Version, UptimeS: int64(now.Sub(st.started).Seconds()),
-		PrivateMB: priv, PeakPrivMB: st.peakPriv, WorkingMB: mb(ps.WorkingSet), CPUPct: cpu,
+		PrivateMB: priv, CommitMB: commit, PeakPrivMB: st.peakPriv, WorkingMB: mb(ps.WorkingSet), CPUPct: cpu,
 		Goroutines: runtime.NumGoroutine(), QueueAct: pending, QueueWL: a.QueuedWorklog(ctx),
 		SyncAgeS: syncAge, LastErr: st.errKind, Overlay: overlay, Paused: paused,
 	}
