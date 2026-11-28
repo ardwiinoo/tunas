@@ -57,6 +57,8 @@ func worklogRig(t *testing.T) (*Agent, *switchAPI, *store.DB) {
 	t.Cleanup(srv.Close)
 	sw := &switchAPI{Client: NewClient(srv.URL, token)}
 	a := &Agent{Cfg: testCfg(), Buf: openBuf(t), API: sw, Log: slog.New(slog.DiscardHandler)}
+	// the agent's "today" must be the server's (Jakarta): on a UTC runner the dates differ from 17:00 UTC on
+	a.Now = func() time.Time { return time.Now().In(jkt) }
 	a.init()
 	return a, sw, db
 }
