@@ -212,11 +212,12 @@ type Overlay struct {
 	cal   *Calendar
 	calCh chan calResult
 
-	tegurCh    chan string     // distraction nudges waiting for the UI thread
-	choiceCh   chan ChoiceAsk  // choice questions waiting for the UI thread
-	choiceWait []pendingChoice // questions the bubble was too busy for, retried until they expire
-	chatCh     chan string     // texts to open the chat box with
-	sayCh      chan sayMsg     // short text bubbles (greetings)
+	tegurCh      chan string     // distraction nudges waiting for the UI thread
+	choiceCh     chan ChoiceAsk  // choice questions waiting for the UI thread
+	choiceWait   []pendingChoice // questions the bubble was too busy for, retried until they expire
+	chatCh       chan string     // texts to open the chat box with
+	lastIdleDraw time.Time       // when the lone idle character was last drawn
+	sayCh        chan sayMsg     // short text bubbles (greetings)
 
 	// tray (UI thread)
 	paused     bool
@@ -426,9 +427,18 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		if o.p.FocusWorklog(now) || o.p.FocusTegur(now) || o.p.FocusChoice(now) { // a click answers the worklog or nudge bubble: keys work now
 			pSetForegroundWindow.Call(hwnd) //nolint:errcheck
 		} else {
-			o.p.Dismiss(now)
+			if o.clickHit(lp) == HitChar && o.p.CanReact() {
+				o.reactToClick(now)
+			} else {
+				o.p.Dismiss(now)
+			}
 		}
 		o.sync(now)
+		return 0
+	case wmRButtonUp:
+		if o.cal == nil && o.clickHit(lp) == HitChar {
+			o.quickMenu()
+		}
 		return 0
 	case wmMouseActivate:
 		if !o.p.KeysWanted() && o.cal == nil {
@@ -662,7 +672,7 @@ func (o *Overlay) tick(now time.Time) {
 
 // sync applies the presenter state: show/hide, timer rate, and redraw.
 func (o *Overlay) sync(now time.Time) {
-	want := o.p.Visible() || o.cal != nil
+	want := o.p.Visible() || o.cal != nil || o.idleCharacter()
 	if want != o.shown {
 		o.shown = want
 		o.visible.Store(o.shown)
@@ -683,6 +693,9 @@ func (o *Overlay) sync(now time.Time) {
 		return
 	}
 	if o.shown {
+		if o.idleFrameSkipped(now) {
+			return
+		}
 		o.render(now)
 	}
 }

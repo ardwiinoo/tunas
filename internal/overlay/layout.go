@@ -158,3 +158,25 @@ func WindowPosition(corner string, mw, mh, marginX, marginY int) (int, int) {
 	}
 	return max(x, 0), max(y, 0)
 }
+
+// Hit is what a click landed on.
+type Hit int
+
+// Click targets.
+const (
+	HitNone   Hit = iota // nothing drawn there (the system lets such clicks through anyway)
+	HitChar              // the character
+	HitBubble            // the bubble
+)
+
+// HitTest says what is at (x, y), in logical window pixels. The bubble wins
+// where the two overlap.
+func (s Scene) HitTest(x, y float64) Hit {
+	switch {
+	case s.Bubble.W > 0 && s.Bubble.Contains(x, y):
+		return HitBubble
+	case s.Char.Contains(x, y):
+		return HitChar
+	}
+	return HitNone
+}

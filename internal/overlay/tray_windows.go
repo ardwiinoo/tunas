@@ -147,14 +147,9 @@ func (o *Overlay) trayRemove() {
 	}
 }
 
-// trayMenu shows the right-click menu and runs the chosen command.
-func (o *Overlay) trayMenu() {
-	m, _, _ := pCreatePopupMenu.Call()
-	if m == 0 {
-		return
-	}
-	defer pDestroyMenu.Call(m) //nolint:errcheck
-	info := MenuInfo{
+// menuInfo is what both menus show, read when one opens.
+func (o *Overlay) menuInfo() MenuInfo {
+	info := MenuInfo{CharacterAlways: o.tray.State.CharacterAlways,
 		Status: "Tunas", Queued: int(o.wlQueue.Load()), Paused: o.paused,
 		WorklogBubbles: o.tray.State.WorklogBubbles, Projects: o.tray.State.ProjectsEnabled, Domains: o.tray.State.DomainsEnabled, CharacterShown: !o.charHidden,
 		HasLog: o.LogPath != "", HasConfigDir: o.tray.ConfigDir != "",
@@ -168,7 +163,29 @@ func (o *Overlay) trayMenu() {
 		on, stale, err := agent.AutostartStatus(o.tray.Registry, o.tray.ExePath)
 		info.AutostartAvail, info.AutostartOn, info.AutostartStale = err == nil, on, stale
 	}
-	for _, it := range TrayMenu(info) {
+	return info
+}
+
+// trayMenu shows the tray menu and runs the chosen command.
+func (o *Overlay) trayMenu() {
+	info := o.menuInfo()
+	o.runMenu(TrayMenu(info), info)
+}
+
+// quickMenu is the menu of a right click on the character: the same list of
+// actions as the tray menu (see Actions).
+func (o *Overlay) quickMenu() {
+	info := o.menuInfo()
+	o.runMenu(QuickMenu(info), info)
+}
+
+func (o *Overlay) runMenu(items []MenuItem, info MenuInfo) {
+	m, _, _ := pCreatePopupMenu.Call()
+	if m == 0 {
+		return
+	}
+	defer pDestroyMenu.Call(m) //nolint:errcheck
+	for _, it := range items {
 		flags := uintptr(mfString)
 		switch {
 		case it.Sep:
@@ -255,6 +272,14 @@ func (o *Overlay) trayCommand(cmd int, info MenuInfo) {
 		o.setDND(cmd, now)
 	case CmdWriteOvertime:
 		o.p.OpenChatWith("/lembur ", now)
+		o.sync(now)
+		pSetForegroundWindow.Call(o.hwnd) //nolint:errcheck
+	case CmdAlwaysVisible:
+		o.tray.State.CharacterAlways = !o.tray.State.CharacterAlways
+		o.saveState()
+		o.sync(now)
+	case CmdFocus:
+		o.p.OpenChatWith("fokus ", now)
 		o.sync(now)
 		pSetForegroundWindow.Call(o.hwnd) //nolint:errcheck
 	case CmdCharacter:

@@ -55,6 +55,9 @@ func (*Overlay) OpenChat(string) {}
 // Say does nothing.
 func (*Overlay) Say(string, time.Duration) {}
 
+// SetClickLines does nothing.
+func (*Overlay) SetClickLines([]string) {}
+
 // SetConn does nothing.
 func (*Overlay) SetConn(agent.ConnState) {}
 
