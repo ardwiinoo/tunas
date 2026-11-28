@@ -49,7 +49,7 @@ func (o *Overlay) drainWorklog(now time.Time) {
 			case !o.tray.State.WorklogBubbles || o.charHidden || o.CharacterOff:
 				o.log.Debug("worklog bubble off", "prompt", e.PromptID)
 			default:
-				if o.p.WorklogDue(e.PromptID, now) {
+				if o.p.WorklogDue(e.PromptID, e.Greeting, now) {
 					o.log.Info("worklog bubble shown", "prompt", e.PromptID)
 				}
 			}

@@ -45,11 +45,12 @@ const (
 // WorklogDue shows the reminder bubble without taking focus. It only
 // replaces chatter or nothing; anything else in progress wins (the
 // reminder is also in Telegram).
-func (p *Presenter) WorklogDue(promptID int64, now time.Time) bool {
+func (p *Presenter) WorklogDue(promptID int64, greeting string, now time.Time) bool {
 	if p.State != Idle && !(p.State == Showing && p.cur.kind == kindChatter) {
 		return false
 	}
 	p.State, p.wlPrompt, p.wlFocused, p.typedAt = WorklogAsk, promptID, false, now
+	p.wlGreet = greeting
 	p.cur, p.hideAt = bubble{}, time.Time{}
 	return true
 }
@@ -220,6 +221,9 @@ func (p *Presenter) worklogText() string {
 		hint := HintWorklogIdle
 		if p.wlFocused {
 			hint = HintWorklogKeys
+		}
+		if p.wlGreet != "" { // the end-of-day greeting joins this bubble (one closing bubble)
+			return p.wlGreet + "\n" + TextWorklogAsk + "\n" + hint
 		}
 		return TextWorklogAsk + "\n" + hint
 	case WorklogInput:

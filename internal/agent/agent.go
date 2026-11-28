@@ -58,7 +58,9 @@ type Agent struct {
 	OnNudge func(text string)
 	// OnAsk shows a question with keyed answers (the overtime question); OnOpenChat
 	// opens the chat box with text typed in; OnNote shows a short note.
-	OnAsk      func(ChoiceAsk)
+	OnAsk func(ChoiceAsk)
+	// OnSay shows a short text bubble for the given time (the morning greeting).
+	OnSay      func(text string, d time.Duration)
 	OnOpenChat func(text string)
 	OnNote     func(text string)
 	// Notify reads the Windows notification state (full screen, presentation);
@@ -93,6 +95,7 @@ type Agent struct {
 	nudge       nudgeState
 	ovt         overtimeAsker
 	amb         ambientState
+	greet       greetState
 	holdFrom    time.Time // since when a due reminder waits for do-not-disturb to end (a.mu)
 	proj        projectState
 	dom         domainState
@@ -108,6 +111,7 @@ type WorklogEvent struct {
 	Count    int
 	Via      string
 	Age      time.Duration
+	Greeting string // the end-of-day greeting that joins this bubble (Fase 12b)
 }
 
 // NudgeConfig converts the YAML thresholds of the distraction nudge.
@@ -220,6 +224,7 @@ func (a *Agent) SampleOnce(ctx context.Context, interval time.Duration) error {
 	}
 	if !a.Paused() {
 		a.stepOvertime(ctx, now, idle, cat)
+		a.stepGreetings(ctx, now, idle)
 	}
 
 	a.mu.Lock()
@@ -465,6 +470,9 @@ func (a *Agent) HandleEvent(e Event) {
 		a.Log.Info("event "+e.Type, "id", e.ID, "prompt", w.PromptID, "age", age.Round(time.Second).String())
 		if cb := a.OnWorklog; cb != nil {
 			ev := WorklogEvent{Type: e.Type, PromptID: w.PromptID, Slot: w.Slot, Count: w.Count, Via: w.Via, Age: age}
+			if e.Type == "worklog.due" {
+				ev.Greeting = a.greetingFor(a.Now()) // one closing bubble: the greeting joins it
+			}
 			go cb(ev) // never block event handling (it holds a.mu)
 		}
 	case "form.set":

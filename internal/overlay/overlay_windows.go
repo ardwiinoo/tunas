@@ -216,6 +216,7 @@ type Overlay struct {
 	choiceCh   chan ChoiceAsk  // choice questions waiting for the UI thread
 	choiceWait []pendingChoice // questions the bubble was too busy for, retried until they expire
 	chatCh     chan string     // texts to open the chat box with
+	sayCh      chan sayMsg     // short text bubbles (greetings)
 
 	// tray (UI thread)
 	paused     bool
@@ -250,7 +251,7 @@ func New(cfg config.AgentOverlay, chat ChatAPI, log *slog.Logger) (*Overlay, err
 	return &Overlay{
 		cfg: cfg, log: log, chat: chat, renderer: Procedural{},
 		formCh: make(chan forms.Output, 8), replyCh: make(chan chatResult, 1),
-		wlCh: make(chan agent.WorklogEvent, 4), wlResCh: make(chan worklogResult, 1), calCh: make(chan calResult, 4), tegurCh: make(chan string, 2), choiceCh: make(chan ChoiceAsk, 4), chatCh: make(chan string, 2),
+		wlCh: make(chan agent.WorklogEvent, 4), wlResCh: make(chan worklogResult, 1), calCh: make(chan calResult, 4), tegurCh: make(chan string, 2), choiceCh: make(chan ChoiceAsk, 4), chatCh: make(chan string, 2), sayCh: make(chan sayMsg, 2),
 		measure: Measurer(mf), scale: 1, visibleMs: visibleTick,
 	}, nil
 }
@@ -650,6 +651,7 @@ func (o *Overlay) tick(now time.Time) {
 	o.drainTegur(now)
 	o.drainChoice(now)
 	o.drainChat(now)
+	o.drainSay(now)
 	o.trayTick()
 	o.p.Tick(now)
 	if o.p.KeysWanted() && !wasKeys { // a proposal, or the text box back after a failure

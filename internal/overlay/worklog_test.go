@@ -11,7 +11,7 @@ import (
 func TestWorklogBubble(t *testing.T) {
 	clk := &fakeClock{now: t0}
 	p := &Presenter{Form: forms.Biasa}
-	if !p.WorklogDue(12, clk.now) || p.State != WorklogAsk {
+	if !p.WorklogDue(12, "", clk.now) || p.State != WorklogAsk {
 		t.Fatal("worklog.due shows the ask bubble")
 	}
 	if p.KeysWanted() || p.Typing() {
@@ -31,19 +31,19 @@ func TestWorklogBubble(t *testing.T) {
 		t.Fatalf("N = Lewati this slot: %v %d %s", a, id, p.State)
 	}
 
-	p.WorklogDue(13, clk.now)
+	p.WorklogDue(13, "", clk.now)
 	p.FocusWorklog(clk.now) // a click
 	if a, id := p.WorklogKey(0x1B, clk.now); a != WorklogSkip || id != 13 {
 		t.Fatal("Esc = Lewati this slot (not the whole day)")
 	}
-	p.WorklogDue(15, clk.now)
+	p.WorklogDue(15, "", clk.now)
 	p.FocusWorklog(clk.now)
 	if a, id := p.WorklogKey('s', clk.now); a != WorklogMute || id != 15 || p.State != Idle {
 		t.Fatalf("S = Senyapkan hari ini: %v %d %s", a, id, p.State)
 	}
 
 	// Enter → write → saved ✓ with a hop
-	p.WorklogDue(14, clk.now)
+	p.WorklogDue(14, "", clk.now)
 	p.FocusWorklog(clk.now)
 	p.WorklogKey('\r', clk.now)
 	if p.State != WorklogInput || !p.Typing() || p.BubbleText() != TextWorklogPrompt+"\n› "+Cursor {
@@ -88,7 +88,7 @@ func TestWorklogBubble(t *testing.T) {
 func TestWorklogBubbleClosedAndBusy(t *testing.T) {
 	clk := &fakeClock{now: t0}
 	p := &Presenter{}
-	p.WorklogDue(20, clk.now)
+	p.WorklogDue(20, "", clk.now)
 	p.WorklogClosed(99, clk.now)
 	if p.State != WorklogAsk {
 		t.Fatal("another prompt's close does nothing")
@@ -98,7 +98,7 @@ func TestWorklogBubbleClosedAndBusy(t *testing.T) {
 		t.Fatal("answered elsewhere: the bubble closes by itself")
 	}
 	// typing in the box is not interrupted by a close
-	p.WorklogDue(21, clk.now)
+	p.WorklogDue(21, "", clk.now)
 	p.FocusWorklog(clk.now)
 	p.WorklogKey('\r', clk.now)
 	p.Type([]rune("lagi nulis"), clk.now)
@@ -109,12 +109,12 @@ func TestWorklogBubbleClosedAndBusy(t *testing.T) {
 	// busy (chatting): the reminder stays in Telegram only
 	q := &Presenter{}
 	q.OnHotkey(clk.now)
-	if q.WorklogDue(22, clk.now) || q.State != Input {
+	if q.WorklogDue(22, "", clk.now) || q.State != Input {
 		t.Fatal("never interrupts the owner")
 	}
 	// unanswered: hides after a while, focused: after IdleClose
 	r := &Presenter{}
-	r.WorklogDue(23, clk.now)
+	r.WorklogDue(23, "", clk.now)
 	r.Tick(clk.now.Add(WorklogAskFor))
 	if r.State != Idle {
 		t.Fatal("an unanswered worklog bubble hides")
