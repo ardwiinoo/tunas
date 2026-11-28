@@ -47,3 +47,24 @@ func TestStateWithoutAmbientSourceStillWorks(t *testing.T) {
 		t.Fatalf("state %d %v", code, out)
 	}
 }
+
+func TestDayEndpoint(t *testing.T) {
+	h := newHarness(t)
+	db := storetest.New(t)
+	_, token, _ := db.CreateDevice(context.Background(), "laptop")
+	h.srv = httptest.NewServer(New(slog.New(slog.DiscardHandler), Options{DB: db,
+		Day: func(context.Context) (any, error) { return map[string]any{"tasks": 2, "active_minutes": 440}, nil }}))
+	t.Cleanup(h.srv.Close)
+	if code, out := h.do("GET", "/v1/agent/day", token, nil); code != 200 || out["tasks"] != float64(2) || out["active_minutes"] != float64(440) {
+		t.Fatalf("day %d %v", code, out)
+	}
+	if code, _ := h.do("GET", "/v1/agent/day", "", nil); code != 401 {
+		t.Fatal("the day numbers need the device token")
+	}
+	h2 := newHarness(t)
+	h2.srv = httptest.NewServer(New(slog.New(slog.DiscardHandler), Options{DB: db}))
+	t.Cleanup(h2.srv.Close)
+	if code, _ := h2.do("GET", "/v1/agent/day", token, nil); code != 404 {
+		t.Fatal("no source configured must be 404, not a crash")
+	}
+}

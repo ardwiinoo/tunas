@@ -1,0 +1,33 @@
+# Opening lines of the morning and end-of-day greetings (Fase 12b). They are
+# picked at random and never repeat one of the last three. The numbers after
+# them ("Hari ini: 2 tugas, 1 pengingat") come from the server and are not
+# editable here. To change a line without recompiling, copy this file to
+# %APPDATA%\tunas\modes\sapa.yaml and edit it there.
+id: sapa
+name: Sapa
+voice: |
+  Kamu Tunas, makhluk kecil bertunas daun. Menyapa dengan hangat, satu kalimat pendek.
+  Bahasa Indonesia santai.
+sprite: biasa
+lines:
+  pagi:
+    - "Pagi!"
+    - "Selamat pagi!"
+    - "Pagi, semangat ya!"
+    - "Hai, pagi!"
+    - "Pagi, kawan!"
+  siang:
+    - "Halo!"
+    - "Siang!"
+    - "Hai, selamat siang!"
+    - "Halo, kawan!"
+  sore:
+    - "Sore!"
+    - "Hai, sore!"
+    - "Halo, sore ini lanjut kerja ya!"
+    - "Selamat sore!"
+  pulang:
+    - "Udah jam pulang."
+    - "Waktunya pulang!"
+    - "Kerja bagus hari ini!"
+    - "Sudah sore, saatnya istirahat."

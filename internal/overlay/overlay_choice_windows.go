@@ -69,3 +69,30 @@ func (o *Overlay) drainChat(now time.Time) {
 		}
 	}
 }
+
+type sayMsg struct {
+	text string
+	d    time.Duration
+}
+
+// Say shows a short text bubble for d. Safe from any goroutine.
+func (o *Overlay) Say(text string, d time.Duration) {
+	select {
+	case o.sayCh <- sayMsg{text, d}:
+	default:
+	}
+}
+
+func (o *Overlay) drainSay(now time.Time) {
+	for {
+		select {
+		case m := <-o.sayCh:
+			if o.charHidden || o.CharacterOff || o.cal != nil {
+				continue
+			}
+			o.p.Say(m.text, m.d, now)
+		default:
+			return
+		}
+	}
+}

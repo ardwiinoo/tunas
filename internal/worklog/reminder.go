@@ -500,3 +500,38 @@ func (r *Reminder) Run(ctx context.Context) {
 		}
 	}
 }
+
+// ClosingPending reports whether a worklog prompt is still going to reach the
+// owner this evening: one is open now, or the last slot was skipped so the
+// closing reminder is due. The end-of-day greeting (Fase 12b) then joins that
+// bubble instead of adding a second one.
+func (r *Reminder) ClosingPending(ctx context.Context) (bool, error) {
+	s := r.Svc
+	day := LocalDate(s.Now(), s.Loc)
+	st, err := r.LoadSettings(ctx)
+	if err != nil || !st.Enabled {
+		return false, err
+	}
+	rules, err := s.Rules(ctx, day, day.AddDate(0, 0, 1))
+	if err != nil || !rules.IsWorkday(day) {
+		return false, err
+	}
+	var muted string
+	if _, err := s.DB.GetSetting(ctx, KeyMuted, &muted); err != nil || muted == key(day) {
+		return false, err
+	}
+	prompts, err := s.DB.PromptsOn(ctx, day)
+	if err != nil {
+		return false, err
+	}
+	handled := map[string]store.WorklogPrompt{}
+	for _, p := range prompts {
+		handled[p.Slot] = p
+		if open(p) {
+			return true, nil
+		}
+	}
+	last, ok := handled[lastSlot(st)]
+	_, closed := handled[SlotClosing]
+	return ok && (last.Status == "skipped" || last.Status == "later") && !closed, nil
+}

@@ -90,3 +90,15 @@ func (p *Presenter) choiceTick(now time.Time) {
 		p.next(now)
 	}
 }
+
+// Say shows a short text for a while without asking anything (the morning
+// greeting). Like chatter it is replaceable and never queued.
+func (p *Presenter) Say(text string, d time.Duration, now time.Time) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if d <= 0 {
+		d = DefaultShow
+	}
+	p.offer(bubble{text: text, kind: kindChatter, d: d}, now)
+}

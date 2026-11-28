@@ -134,6 +134,16 @@ func loadingLines(log *slog.Logger) overlay.LoadingLines {
 	return overlay.LoadingLines{Mikir: l["mikir"], MikirLama: l["mikir_lama"], SangatLama: l["sangat_lama"]}
 }
 
+// greetingLines reads the opening lines of the greetings from modes/sapa.yaml (overridable).
+func greetingLines(log *slog.Logger) map[string][]string {
+	ms, _, err := modes.LoadWithOverrides(filepath.Join(appDir("APPDATA", os.UserConfigDir), "modes"))
+	if err != nil {
+		log.Warn("greeting lines unavailable, using built-in ones", "err", err)
+		return nil
+	}
+	return ms["sapa"].Lines
+}
+
 // statsPath is where the running agent leaves its latest statistics.
 func statsPath() string { return filepath.Join(dataDir(), "stats.json") }
 
@@ -264,8 +274,18 @@ func run(cfgPath string, debug, background bool) error {
 	a.OnNudge = ov.Nudge
 	ov.OnTegur = a.TegurAnswer
 	a.OnAsk = ov.Ask
+	a.OnSay = ov.Say
+	a.SetGreetingLines(greetingLines(log))
 	a.OnOpenChat = ov.OpenChat
-	ov.OnChoice = func(kind, id string) { go a.AnswerChoice(ctx, kind, id) }
+	ov.OnChoice = func(kind, id string) {
+		if kind == "sapaan_pulang" { // the end-of-day greeting: "Tulis worklog" opens the log box
+			if id == "write" {
+				ov.OpenChat("/log ")
+			}
+			return
+		}
+		go a.AnswerChoice(ctx, kind, id)
+	}
 	exe, _ := os.Executable()
 	ov.SetTray(overlay.TrayOptions{
 		Host: &host{token: uiState.ExtensionToken, a: a, client: client, statePath: statePath, log: log,

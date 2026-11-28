@@ -52,6 +52,9 @@ func (*Overlay) Ask(ChoiceAsk) {}
 // OpenChat does nothing.
 func (*Overlay) OpenChat(string) {}
 
+// Say does nothing.
+func (*Overlay) Say(string, time.Duration) {}
+
 // SetConn does nothing.
 func (*Overlay) SetConn(agent.ConnState) {}
 

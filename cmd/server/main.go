@@ -30,6 +30,7 @@ import (
 	"github.com/ardwiinoo/tunas/internal/assist"
 	"github.com/ardwiinoo/tunas/internal/bot"
 	"github.com/ardwiinoo/tunas/internal/config"
+	"github.com/ardwiinoo/tunas/internal/dayinfo"
 	"github.com/ardwiinoo/tunas/internal/devices"
 	"github.com/ardwiinoo/tunas/internal/domaincmd"
 	"github.com/ardwiinoo/tunas/internal/eod"
@@ -217,6 +218,7 @@ func serve() error {
 	}
 	wl.OnSaved = rem.OnSaved
 	quietSvc := &quiet.Service{DB: db, Loc: cfg.Location, Now: time.Now}
+	daySvc := &dayinfo.Service{WL: wl, Rem: rem}
 	lemSvc := &lembur.Service{WL: wl, Send: wl.Send, SendDoc: wl.SendDoc}
 	wl.ExtraPending = lemSvc.PendingText
 	wl.ExtraRekap = func(ctx context.Context, month time.Time) string { return lemSvc.RekapLine(ctx, month) }
@@ -372,6 +374,7 @@ func serve() error {
 			Confirm:  asst.Confirm,
 			Worklog:  worklogAPI{svc: wl, rem: rem},
 			Overtime: overtimeAPI{lemSvc},
+			Day:      func(ctx context.Context) (any, error) { return daySvc.Day(ctx) },
 			Ambient: func(ctx context.Context) (*time.Time, string, error) {
 				u, err := quietSvc.Until(ctx)
 				if err != nil {

@@ -132,6 +132,7 @@ type Presenter struct {
 	wlPrompt   int64     // WorklogAsk/WorklogInput: the reminder being answered (0 = none)
 	wlCount    int       // entries in the worklog being saved
 	wlFocused  bool      // WorklogAsk: clicked or Alt+Space, the keys work
+	wlGreet    string    // WorklogAsk: a greeting shown above the question
 	tegurText  string    // TegurAsk: the question
 	tegurKeys  bool      // TegurAsk: clicked or Alt+Space, the keys work
 	choice     ChoiceAsk // ChoiceWait: the question

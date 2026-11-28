@@ -52,6 +52,9 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/agent/categories/seed", s.auth(s.postSeedCategories))
 	mux.Handle("POST /v1/agent/projects", s.auth(s.postProjects))
 	mux.Handle("POST /v1/agent/domains", s.auth(s.postDomains))
+	if s.day != nil {
+		mux.Handle("GET /v1/agent/day", s.auth(s.getDay))
+	}
 	if s.summary != nil {
 		mux.Handle("GET /v1/agent/status/summary", s.auth(s.getStatusSummary))
 	}
@@ -578,4 +581,15 @@ func (s *Server) postDomains(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"accepted": n})
+}
+
+// getDay is the numbers behind the greetings: counts only.
+func (s *Server) getDay(w http.ResponseWriter, r *http.Request) {
+	v, err := s.day(r.Context())
+	if err != nil {
+		s.log.Error("get day failed", "err", err)
+		writeError(w, http.StatusInternalServerError, errInternal)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
 }
