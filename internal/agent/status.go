@@ -157,6 +157,17 @@ func (a *Agent) nextReminder(now time.Time) {
 	if len(a.reminders) == 0 || (!a.remindAt.IsZero() && now.Sub(a.remindAt) < showFor) {
 		return
 	}
+	// a due reminder waits while do-not-disturb lasts, for at most the hold time;
+	// then it shows anyway (small, it never takes the focus)
+	if a.DNDReason(now) != "" {
+		if a.holdFrom.IsZero() {
+			a.holdFrom = now
+		}
+		if now.Sub(a.holdFrom) < time.Duration(a.Cfg.Ambient.ReminderHoldMinutes)*time.Minute {
+			return
+		}
+	}
+	a.holdFrom = time.Time{}
 	a.reminder, a.remindAt = a.reminders[0], now
 	a.reminders = a.reminders[1:]
 }

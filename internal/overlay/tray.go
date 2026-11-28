@@ -10,7 +10,7 @@ import (
 // Tray texts and colours (platform-independent so they can be tested).
 
 // TrayTip is the tray tooltip for a connection state.
-func TrayTip(s agent.ConnState, paused bool) string {
+func TrayTip(s agent.ConnState, paused bool, dndUntil string) string {
 	t := "Tunas: "
 	switch s {
 	case agent.ConnOnline:
@@ -24,6 +24,9 @@ func TrayTip(s agent.ConnState, paused bool) string {
 	}
 	if paused {
 		t += " (pelacakan dijeda)"
+	}
+	if dndUntil != "" {
+		t += " · jangan ganggu sampai " + dndUntil
 	}
 	return t
 }
@@ -54,7 +57,10 @@ var ColPaused = color.RGBA{0x9A, 0xA0, 0xA6, 0xFF}
 func TrayIcon(s agent.ConnState, size int) []byte { return TrayIconColor(TrayColor(s), size) }
 
 // TrayIconColor draws the dot in any colour (grey when paused).
-func TrayIconColor(col color.RGBA, size int) []byte {
+func TrayIconColor(col color.RGBA, size int) []byte { return TrayIconMarked(col, size, false) }
+
+// TrayIconMarked is the dot, with a white bar across it while do-not-disturb is on.
+func TrayIconMarked(col color.RGBA, size int, dnd bool) []byte {
 	c := NewCanvas(size, size)
 	r := float32(size) * 0.36
 	cx := float32(size) / 2
@@ -62,6 +68,16 @@ func TrayIconColor(col color.RGBA, size int) []byte {
 	p.Ellipse(cx, cx, r, r)
 	c.Fill(&p, col)
 	c.Stroke(&p, max(1, float32(size)/16), color.RGBA{0x20, 0x20, 0x20, 0xFF})
+	if dnd {
+		var bar Path
+		h := float32(size) * 0.09
+		bar.MoveTo(cx-r*0.7, cx-h)
+		bar.LineTo(cx+r*0.7, cx-h)
+		bar.LineTo(cx+r*0.7, cx+h)
+		bar.LineTo(cx-r*0.7, cx+h)
+		bar.Close()
+		c.Fill(&bar, color.RGBA{0xFF, 0xFF, 0xFF, 0xFF})
+	}
 	src := c.Img.Pix
 	out := make([]byte, len(src))
 	for i := 0; i+3 < len(src); i += 4 {
@@ -87,6 +103,10 @@ const (
 	CmdCopyToken
 	CmdWriteWorklog
 	CmdWriteOvertime
+	CmdDND30
+	CmdDND60
+	CmdDNDTomorrow
+	CmdDNDOff
 	CmdCalendar
 	CmdClipboard
 	CmdMuteWorklog
@@ -120,6 +140,7 @@ type MenuInfo struct {
 	CharacterShown bool
 	HasLog         bool
 	HasConfigDir   bool
+	DNDUntil       string // "HH:MM" while do-not-disturb is on, else ""
 }
 
 // TrayMenu builds the menu (PRD 8.4).
@@ -139,6 +160,10 @@ func TrayMenu(i MenuInfo) []MenuItem {
 	if !i.CharacterShown {
 		char = "Tampilkan karakter"
 	}
+	var dnd []MenuItem
+	if i.DNDUntil != "" {
+		dnd = []MenuItem{{ID: CmdDNDOff, Text: "Matikan jangan ganggu (sampai " + i.DNDUntil + ")", Checked: true}}
+	}
 	items = append(items,
 		MenuItem{ID: CmdPause, Text: MenuPause, Checked: i.Paused},
 		MenuItem{ID: CmdWorklogBubbles, Text: "Pengingat worklog di layar", Checked: i.WorklogBubbles},
@@ -150,6 +175,12 @@ func TrayMenu(i MenuInfo) []MenuItem {
 		MenuItem{ID: CmdCalendar, Text: "Kalender worklog…"},
 		MenuItem{ID: CmdClipboard, Text: "Tulis worklog dari clipboard"},
 		MenuItem{ID: CmdMuteWorklog, Text: "Senyapkan worklog hari ini"},
+		MenuItem{ID: CmdDND30, Text: "Jangan ganggu 30 menit"},
+		MenuItem{ID: CmdDND60, Text: "Jangan ganggu 1 jam"},
+		MenuItem{ID: CmdDNDTomorrow, Text: "Jangan ganggu sampai besok"},
+	)
+	items = append(items, dnd...)
+	items = append(items,
 		MenuItem{ID: CmdStatus, Text: "Status…"},
 		MenuItem{ID: CmdCharacter, Text: char},
 		MenuItem{Sep: true},

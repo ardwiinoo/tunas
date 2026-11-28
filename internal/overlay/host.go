@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/ardwiinoo/tunas/internal/agent"
 )
@@ -27,6 +28,12 @@ type Host interface {
 	StatusReport(ctx context.Context) string
 	// Status is the tray's first line, e.g. "Tunas · online · sinkron 12 d lalu".
 	Status() string
+	// DND is when do-not-disturb ends (zero when it is off); StartDND turns it on
+	// for "30m", "1h" or "tomorrow"; StopDND ends the tray one and reports whether
+	// the server's /dnd is still on.
+	DND() time.Time
+	StartDND(kind string)
+	StopDND() (serverStill bool)
 	// SaveState persists the tray switches (state.json).
 	SaveState(st agent.UIState)
 }

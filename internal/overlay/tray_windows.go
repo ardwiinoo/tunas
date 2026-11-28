@@ -107,7 +107,7 @@ func (o *Overlay) trayUpdate(op uintptr) {
 	if o.paused {
 		col = ColPaused
 	}
-	icon := makeIcon(TrayIconColor(col, size), size)
+	icon := makeIcon(TrayIconMarked(col, size, o.dndText() != ""), size)
 	if icon == 0 {
 		o.log.Warn("tray icon could not be created")
 		return
@@ -115,7 +115,7 @@ func (o *Overlay) trayUpdate(op uintptr) {
 	nid := notifyIconData{Wnd: o.hwnd, ID: trayID, Flags: nifMessage | nifIcon | nifTip,
 		CallbackMessage: wmTray, Icon: icon}
 	nid.Size = uint32(unsafe.Sizeof(nid))
-	tip, _ := windows.UTF16FromString(TrayTip(st, o.paused))
+	tip, _ := windows.UTF16FromString(TrayTip(st, o.paused, o.dndText()))
 	copy(nid.Tip[:len(nid.Tip)-1], tip)
 	if r, _, _ := pShellNotifyIconW.Call(op, uintptr(unsafe.Pointer(&nid))); r == 0 && op == nimModify {
 		// Explorer may have lost the icon: add it again
@@ -127,11 +127,12 @@ func (o *Overlay) trayUpdate(op uintptr) {
 	o.trayIcon = icon
 	o.trayShown = int(st)
 	o.trayPaused = o.paused
+	o.trayDND = o.dndText()
 }
 
 // trayTick refreshes the icon when the connection state changed.
 func (o *Overlay) trayTick() {
-	if int(o.conn.Load()) != o.trayShown || o.paused != o.trayPaused {
+	if int(o.conn.Load()) != o.trayShown || o.paused != o.trayPaused || o.dndText() != o.trayDND {
 		o.trayUpdate(nimModify)
 	}
 }
@@ -157,6 +158,7 @@ func (o *Overlay) trayMenu() {
 		Status: "Tunas", Queued: int(o.wlQueue.Load()), Paused: o.paused,
 		WorklogBubbles: o.tray.State.WorklogBubbles, Projects: o.tray.State.ProjectsEnabled, Domains: o.tray.State.DomainsEnabled, CharacterShown: !o.charHidden,
 		HasLog: o.LogPath != "", HasConfigDir: o.tray.ConfigDir != "",
+		DNDUntil: o.dndText(),
 	}
 	if o.tray.Host != nil {
 		info.Status = o.tray.Host.Status()
@@ -249,6 +251,8 @@ func (o *Overlay) trayCommand(cmd int, info MenuInfo) {
 		o.p.OpenWorklog(0, now)
 		o.sync(now)
 		pSetForegroundWindow.Call(o.hwnd) //nolint:errcheck
+	case CmdDND30, CmdDND60, CmdDNDTomorrow, CmdDNDOff:
+		o.setDND(cmd, now)
 	case CmdWriteOvertime:
 		o.p.OpenChatWith("/lembur ", now)
 		o.sync(now)
@@ -297,4 +301,38 @@ func makeIcon(bgra []byte, size int) uintptr {
 	ii := iconInfo{FIcon: 1, Mask: mask, Color: color}
 	h, _, _ := pCreateIconIndirect.Call(uintptr(unsafe.Pointer(&ii)))
 	return h
+}
+
+// dndText is the end of do-not-disturb as "HH:MM", or "" when it is off.
+func (o *Overlay) dndText() string {
+	if o.tray.Host == nil {
+		return ""
+	}
+	until := o.tray.Host.DND()
+	if !until.After(time.Now()) {
+		return ""
+	}
+	return until.Format("15:04")
+}
+
+// setDND runs the tray's do-not-disturb items.
+func (o *Overlay) setDND(cmd int, now time.Time) {
+	h := o.tray.Host
+	if h == nil {
+		return
+	}
+	switch cmd {
+	case CmdDND30:
+		h.StartDND("30m")
+	case CmdDND60:
+		h.StartDND("1h")
+	case CmdDNDTomorrow:
+		h.StartDND("tomorrow")
+	case CmdDNDOff:
+		if h.StopDND() {
+			o.p.Note("Jangan ganggu dari Telegram masih menyala. Matikan dengan /dnd off.", now)
+		}
+	}
+	o.trayUpdate(nimModify)
+	o.sync(now)
 }

@@ -93,7 +93,7 @@ func TestOvertimeQuestionConditions(t *testing.T) {
 		{name: "a note already covers now", setup: func(a *Agent) { a.ovt.st.Covered = true }},
 		{name: "entertainment, not work", cat: "distract"},
 		{name: "browsing is not work", cat: "browse"},
-		{name: "do not disturb", setup: func(a *Agent) { a.AmbientBlocked = func(time.Time) bool { return true } }},
+		{name: "do not disturb", setup: func(a *Agent) { a.SetServerDND(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)) }},
 		{name: "mostly idle", idle: true},
 		{name: "no server state yet", setup: func(a *Agent) { a.ovt.known = false }},
 	}
@@ -321,7 +321,7 @@ func TestClosingQuestionRules(t *testing.T) {
 	// do not disturb holds it back
 	a, asks, now = askRig(t)
 	a.ovt.st.Remind = false
-	a.AmbientBlocked = func(time.Time) bool { return true }
+	a.SetServerDND(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
 	openOvertime(a, "2026-11-27", "18:00")
 	*now = time.Date(2026, 11, 27, 18, 30, 0, 0, time.UTC)
 	work(a, now, 3, "work")

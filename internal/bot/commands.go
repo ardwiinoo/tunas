@@ -59,6 +59,7 @@ const helpText = `Halo, aku Tunas 🌱
 /rekap [YYYY-MM] [ai] — rekap worklog bulanan
 /lembur 19:00-22:30 [catatan] — catat lembur; /lembur (rekap bulan ini), mulai, selesai, batal
 /jamkerja [08:00-17:00] — jam kerja (dipakai penutup worklog dan fitur lain)
+/dnd [30m|1j|besok|off] — jangan ganggu (karakter diam); /cerewet [rendah|sedang|tinggi] — batas bubble per hari
 /domain [hari|minggu] — waktu per situs (hanya nama domain); /domain <situs> <kategori>|blok|hapus
 /proyek [hari|minggu|bulan] — waktu per proyek coding; /proyek alias|blok|hapus <nama>
 /laporan [on|off|jam HH:MM|sekarang] — laporan akhir hari

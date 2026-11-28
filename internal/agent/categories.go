@@ -26,6 +26,8 @@ type CategorySet struct {
 	DomainBlocklist  []string          // websites that are never recorded (always sent)
 	TegurEnabled     *bool             // /tegur on|off (always sent)
 	Overtime         *OvertimeState    // work hours and the overtime question (always sent)
+	DNDUntil         *time.Time        // /dnd (always sent; nil = none)
+	AmbientLevel     string            // /cerewet: rendah | sedang | tinggi
 }
 
 // CategoryAPI is the optional part of the client that serves the mapping.
@@ -46,6 +48,8 @@ func (c *Client) Categories(ctx context.Context, etag string) (CategorySet, erro
 		DomainBlocklist  []string          `json:"domain_blocklist"`
 		TegurEnabled     *bool             `json:"tegur_enabled"`
 		Overtime         *OvertimeState    `json:"overtime"`
+		DNDUntil         *time.Time        `json:"dnd_until"`
+		AmbientLevel     string            `json:"ambient_level"`
 	}
 	path := "/v1/agent/state"
 	if etag != "" {
@@ -53,7 +57,8 @@ func (c *Client) Categories(ctx context.Context, etag string) (CategorySet, erro
 	}
 	err := c.do(ctx, http.MethodGet, path, nil, &out)
 	return CategorySet{ETag: out.ETag, Apps: out.Apps, Blocklist: out.Blocklist, DomainCategories: out.DomainCategories,
-		DomainBlocklist: out.DomainBlocklist, TegurEnabled: out.TegurEnabled, Overtime: out.Overtime}, err
+		DomainBlocklist: out.DomainBlocklist, TegurEnabled: out.TegurEnabled, Overtime: out.Overtime,
+		DNDUntil: out.DNDUntil, AmbientLevel: out.AmbientLevel}, err
 }
 
 // SeedCategories sends the apps of config.yaml; the server adds the ones it
@@ -147,6 +152,7 @@ func (a *Agent) RefreshCategories(ctx context.Context, api CategoryAPI) (bool, e
 		a.setTegurEnabled(*set.TegurEnabled)
 	}
 	a.setOvertimeState(set.Overtime)
+	a.setAmbient(set.DNDUntil, set.AmbientLevel)
 	if set.Apps == nil || set.ETag == etag {
 		return false, nil
 	}

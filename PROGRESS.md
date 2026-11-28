@@ -412,3 +412,15 @@ Gerbang fase (lulus): tabel pengurai (semua bentuk, `19-22`, tanda hubung panjan
 Terukur: `BenchmarkStepOvertime` ≈ 1 µs dan 32 B per sampel 10 detik.
 Belum diuji langsung: bubble pilihan dan item tray di layar Windows asli, memori/CPU proses agen yang berjalan (tidak dijalankan karena akan mengirim data ke server produksi), deteksi kunci layar (dipakai celah aktivitas), `AmbientBlocked` masih kosong (disambung di 12a).
 Menunggu pemilik **[PEMILIK]**: deploy server dan ganti `tunas-agent.exe`; penerimaan di DEPLOY.md bagian 27.
+
+## Fase 12a: Anggaran bubble, jam tenang, dan jangan ganggu otomatis
+Cabang `phase-12a-ambient` (dari `phase-10-overtime`, karena memakai jam kerja dan pertanyaan lembur Fase 10). Tanpa LLM; tidak ada data baru ke server (hanya pengaturan `/dnd` dan `/cerewet` yang turun ke laptop).
+- [x] **Anggaran harian** `/cerewet rendah|sedang|tinggi` = 3 / 8 / 15 (bawaan sedang; angka di `config.yaml`); prioritas per jenis, yang rendah mengalah lebih dulu; hitungan tahan restart.
+- [x] **Jam tenang** 22:00 sampai 06:00 (`config.yaml`, boleh melewati tengah malam).
+- [x] **Jangan ganggu otomatis** lewat `SHQueryUserNotificationState` (sibuk/layar penuh, Direct3D layar penuh, presentasi; terkunci/screen saver juga menahan) dan `dnd_apps` (Zoom, Teams, Webex, OBS, PowerPoint pada slideshow); pengingat jatuh tempo ditahan paling lama 30 menit lalu tampil kecil tanpa fokus.
+- [x] **Manual:** tray **Jangan ganggu** (30 menit / 1 jam / sampai besok) dengan ikon bertanda dan tooltip, `/dnd 1j|30m|besok|off` di Telegram.
+- [x] Teguran, tanya lembur, dan penutup lembur lewat pintu yang sama (`AmbientTake`); jenis untuk 12b sampai 12f sudah punya prioritas.
+
+Gerbang fase (lulus): anggaran tiap tingkat, prioritas (urutan mengalah), reset harian dan tahan restart; jam tenang (batas tepat, melewati tengah malam, jendela biasa); antarmuka status notifikasi palsu untuk setiap nilai enumerasi (termasuk galat dan tanpa sumber) dan nilai dicocokkan dengan dokumentasi; `dnd_apps` (huruf besar/kecil, daftar kustom, PowerPoint hanya saat layar penuh); jangan ganggu manual dan server (gabungan, tahan restart, `/dnd off`); pengingat ditahan ≤ 30 menit, dilepas saat jangan ganggu selesai, tidak ditahan di jam tenang; teguran ditahan saat layar penuh dan tidak memakai anggaran; `/dnd` dan `/cerewet` (durasi, batas 5 menit sampai 12 jam, besok mengikuti `work.start`); state `dnd_until` dan `ambient_level`; menu dan ikon tray; validasi config.
+Belum diuji langsung: `SHQueryUserNotificationState` sungguhan (game, slideshow, Presentation Settings), ikon dan menu tray di layar, berbagi layar Zoom saat jendela aktif aplikasi lain (tidak terdeteksi, pakai jangan ganggu manual), memori/CPU proses agen yang berjalan (tidak dijalankan: akan mengirim data ke server produksi).
+Menunggu pemilik **[PEMILIK]**: deploy server dan ganti `tunas-agent.exe`; penerimaan di DEPLOY.md bagian 28.

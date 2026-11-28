@@ -222,6 +222,7 @@ type Overlay struct {
 	trayIcon   uintptr
 	trayShown  int
 	trayPaused bool
+	trayDND    string // the do-not-disturb end shown in the tray ("" = off)
 }
 
 // SetConn updates the tray status colour (safe from any goroutine).
