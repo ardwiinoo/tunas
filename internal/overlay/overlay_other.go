@@ -26,6 +26,7 @@ type Overlay struct {
 	OnProjects   func(bool)
 	OnDomains    func(bool)
 	OnTegur      func(working bool)
+	OnChoice     func(kind, id string)
 	OnQuit       func()
 	LogPath      string
 }
@@ -44,6 +45,12 @@ func (*Overlay) State() string { return "off" }
 
 // Nudge does nothing.
 func (*Overlay) Nudge(string) {}
+
+// Ask does nothing.
+func (*Overlay) Ask(ChoiceAsk) {}
+
+// OpenChat does nothing.
+func (*Overlay) OpenChat(string) {}
 
 // SetConn does nothing.
 func (*Overlay) SetConn(agent.ConnState) {}

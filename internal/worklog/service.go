@@ -40,6 +40,10 @@ type Service struct {
 	// Extra handles later commands (/worklog) and callbacks.
 	ExtraCommand  func(ctx context.Context, cmd, args string) (bot.Reply, bool)
 	ExtraCallback func(ctx context.Context, data string) (bot.Reply, bool)
+	// ExtraPending answers a pending text that is not a worklog one (kind
+	// "lembur.*"); ExtraRekap adds a line to /rekap (the overtime total).
+	ExtraPending func(ctx context.Context, kind string, raw []byte, text string) (bot.Reply, bool)
+	ExtraRekap   func(ctx context.Context, month time.Time) string
 	// Send posts a new message; SendDoc a file (long recaps). LLM is only
 	// used by /rekap ai. All optional.
 	Send    func(ctx context.Context, r bot.Reply) error
@@ -97,6 +101,8 @@ func (s *Service) Command(ctx context.Context, cmd, args string) (bot.Reply, boo
 		return s.monthReply(ctx, m), true
 	case "rekap":
 		return s.cmdRekap(ctx, args), true
+	case "jamkerja":
+		return s.cmdJamKerja(ctx, args), true
 	case "libur":
 		return s.cmdOverride(ctx, "off", args), true
 	case "kerja":
@@ -470,6 +476,9 @@ func (s *Service) PendingText(ctx context.Context, text string) (bot.Reply, bool
 	kind, raw, ok, err := s.DB.TakePending(ctx, s.ChatID, s.Now())
 	if err != nil {
 		return errReply(s, "pending", err), true
+	}
+	if ok && !strings.HasPrefix(kind, "worklog.") && s.ExtraPending != nil {
+		return s.ExtraPending(ctx, kind, raw, text)
 	}
 	if !ok || !strings.HasPrefix(kind, "worklog.") {
 		return bot.Reply{}, false

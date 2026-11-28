@@ -86,6 +86,7 @@ const (
 	CmdDomains
 	CmdCopyToken
 	CmdWriteWorklog
+	CmdWriteOvertime
 	CmdCalendar
 	CmdClipboard
 	CmdMuteWorklog
@@ -145,6 +146,7 @@ func TrayMenu(i MenuInfo) []MenuItem {
 		MenuItem{ID: CmdDomains, Text: "Catat domain situs", Checked: i.Domains},
 		MenuItem{ID: CmdCopyToken, Text: "Salin token ekstensi browser"},
 		MenuItem{ID: CmdWriteWorklog, Text: "Tulis worklog…"},
+		MenuItem{ID: CmdWriteOvertime, Text: "Catat lembur…"},
 		MenuItem{ID: CmdCalendar, Text: "Kalender worklog…"},
 		MenuItem{ID: CmdClipboard, Text: "Tulis worklog dari clipboard"},
 		MenuItem{ID: CmdMuteWorklog, Text: "Senyapkan worklog hari ini"},

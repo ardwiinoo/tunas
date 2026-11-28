@@ -31,11 +31,12 @@ const (
 	WorklogInput               // the worklog text box
 	WorklogSaving              // sending the worklog entry
 	TegurAsk                   // the distraction nudge: a question with two answers (no focus until clicked / Alt+Space)
+	ChoiceWait                 // a question with keyed answers (overtime, ...): no focus until clicked / Alt+Space
 )
 
 func (s State) String() string {
 	return [...]string{"idle", "tampil", "input", "mikir", "mikir_lama", "sangat_lama", "gagal", "berhasil", "konfirmasi",
-		"worklog_tanya", "worklog_tulis", "worklog_simpan"}[s]
+		"worklog_tanya", "worklog_tulis", "worklog_simpan", "tegur_tanya", "pilihan"}[s]
 }
 
 // kind says how important a bubble is, which decides what may replace it.
@@ -128,12 +129,14 @@ type Presenter struct {
 	confirmID string // Confirm
 	confirmQ  string // Confirm: the interpretation shown to the owner
 
-	wlPrompt  int64     // WorklogAsk/WorklogInput: the reminder being answered (0 = none)
-	wlCount   int       // entries in the worklog being saved
-	wlFocused bool      // WorklogAsk: clicked or Alt+Space, the keys work
-	tegurText string    // TegurAsk: the question
-	tegurKeys bool      // TegurAsk: clicked or Alt+Space, the keys work
-	hopAt     time.Time // a small hop after "Tersimpan ✓"
+	wlPrompt   int64     // WorklogAsk/WorklogInput: the reminder being answered (0 = none)
+	wlCount    int       // entries in the worklog being saved
+	wlFocused  bool      // WorklogAsk: clicked or Alt+Space, the keys work
+	tegurText  string    // TegurAsk: the question
+	tegurKeys  bool      // TegurAsk: clicked or Alt+Space, the keys work
+	choice     ChoiceAsk // ChoiceWait: the question
+	choiceKeys bool      // ChoiceWait: clicked or Alt+Space, the keys work
+	hopAt      time.Time // a small hop after "Tersimpan ✓"
 }
 
 // Timings and limits.
@@ -246,7 +249,7 @@ func (p *Presenter) Waiting() bool {
 // a proposal (Enter/Esc), a pending request (Esc cancels) or an answer
 // still being typed out (Enter skips).
 func (p *Presenter) KeysWanted() bool {
-	return p.Typing() || p.State == Confirm || p.Waiting() || (p.State == WorklogAsk && p.wlFocused) || (p.State == TegurAsk && p.tegurKeys)
+	return p.Typing() || p.State == Confirm || p.Waiting() || (p.State == WorklogAsk && p.wlFocused) || (p.State == TegurAsk && p.tegurKeys) || (p.State == ChoiceWait && p.choiceKeys)
 }
 
 // Req is the id of the newest request; results for other ids are stale.
@@ -606,6 +609,9 @@ func (p *Presenter) OnHotkey(now time.Time) {
 	case p.State == TegurAsk:
 		p.FocusTegur(now)
 		return
+	case p.State == ChoiceWait:
+		p.FocusChoice(now)
+		return
 	case p.State == WorklogSaving:
 		return
 	case p.Typing():
@@ -715,6 +721,8 @@ func (p *Presenter) Tick(now time.Time) {
 		p.worklogTick(now)
 	case TegurAsk:
 		p.tegurTick(now)
+	case ChoiceWait:
+		p.choiceTick(now)
 	case Input, Failed:
 		if now.Sub(p.typedAt) >= p.idleClose() {
 			p.CancelInput(now)
@@ -776,6 +784,8 @@ func (p *Presenter) BubbleText() string {
 		return p.worklogText()
 	case TegurAsk:
 		return p.tegurBubble()
+	case ChoiceWait:
+		return p.choiceBubble()
 	case Confirm:
 		return p.confirmQ + "\n" + ConfirmHint
 	}
@@ -816,6 +826,8 @@ func (p *Presenter) Look(now time.Time) Look {
 		return Look{Form: forms.Ingat, T: 10}
 	case TegurAsk:
 		return Look{Form: forms.Tegur, T: now.Sub(p.typedAt).Seconds()}
+	case ChoiceWait:
+		return Look{Form: p.choice.Form, T: now.Sub(p.typedAt).Seconds()}
 	case Thinking, Slow, VerySlow:
 		return Look{Form: forms.Mikir, Phase: int(p.State - Thinking), T: now.Sub(p.since).Seconds()}
 	case Failed:

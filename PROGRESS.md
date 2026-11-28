@@ -394,4 +394,21 @@ Cabang `phase-9-security` (dari `main`). Hanya 9a dan 9b (kode); 9c dan 9d adala
 
 Gerbang fase (lulus): tabel validasi URL (semua kasus wajib tolak PRD) + fuzz; pemindaian repo tanpa `InsecureSkipVerify`; redirect (https→http dan lintas host ditolak, tidak ada permintaan kedua); DPAPI dengan antarmuka palsu (migrasi, token hilang dari `config.yaml`, tidak ada di log) dan satu tes DPAPI sungguhan di Windows; kedaluwarsa token, peringatan IP baru dan autentikasi gagal dengan jam palsu dan cooldown; `/devices` cabut dengan konfirmasi; klien agen terhadap server uji `RequireAndVerifyClientCert` (tanpa sertifikat, CA lain, kedaluwarsa, EKU salah gagal; benar berhasil); `mtls-init.sh` lolos `openssl verify` dengan EKU `clientAuth`; backup terenkripsi bisa dipulihkan dengan kunci privat dan tidak terbaca tanpanya (dengan `age` tiruan; `age` sungguhan bila terpasang).
 Belum diuji langsung: dekripsi DPAPI lintas akun, `--set-token` di konsol asli, tray kuning di layar, Caddy dengan `client_auth`, `age` sungguhan, pengerasan VPS.
-Menunggu pemilik **[PEMILIK]**: deploy dan DEPLOY.md bagian 26 (26.4 mTLS, 26.5 backup `age`, 26.6 pengerasan VPS).
+9c (mTLS di Caddy) selesai dikerjakan pemilik.
+Menunggu pemilik **[PEMILIK]**: DEPLOY.md bagian 26.5 (backup `age`, 9d) dan 26.6 (pengerasan VPS).
+
+## Fase 10: Catatan lembur, jam kerja, tanya lembur
+Cabang `phase-10-overtime` (dari `main`). Tanpa LLM; catatan lembur tidak pernah masuk payload LLM.
+- [x] Migrasi `0011_overtime.sql` (`overtime_entries`), lembur berjalan di `settings` (`overtime.open`), ikut `/export`.
+- [x] Paket murni `internal/overtime`: rentang jam (semua bentuk), tanggal (pengurai `/log`), durasi, melewati tengah malam, tumpang tindih, rekap bulan.
+- [x] `/lembur`: catat, `mulai`/`selesai`/`batal`, ringkasan bulan (◀ ▶), bulan lain, detail dengan Edit dan Hapus (konfirmasi), `↩️ Batalkan` dan `✏️ Catatan`, rekap panjang sebagai dokumen, `laporan on|off`, `ingatkan on|off|libur on|off`.
+- [x] Hari libur otomatis dan subtotal hari kerja vs libur dari kalender worklog (`/libur`, `/kerja` dihormati); baris `Lembur: N kali, Xj Ym` di `/rekap`.
+- [x] Rekap akhir bulan sekali (hari kerja terakhir 17:00); pengingat lembur berjalan > 16 jam; pertanyaan penutup server pukul 06:00 (sekali).
+- [x] **Jam kerja** `/jamkerja` (`work.start`/`work.end`) sebagai sumber tunggal; penutup worklog bawaannya `work.end` + 30 menit.
+- [x] Laptop: `/lembur` di bubble (daftar putih), item tray **Catat lembur…**, endpoint `POST /v1/agent/overtime`, `GET .../month`, `PATCH`/`DELETE .../{id}`, antrean offline idempoten (`client_id`).
+- [x] **Tanya lembur** di laptop (bawaan mati): syarat lengkap, pilihan `Enter`/`S`/`N`/`T` (penundaan maks 2), penawaran mematikan setelah 3 penolakan, penutup otomatis setelah celah ≥ 15 menit; bubble pilihan generik `ChoiceAsk` (dipakai ulang di Fase 12).
+
+Gerbang fase (lulus): tabel pengurai (semua bentuk, `19-22`, tanda hubung panjang, `25:00`, `19:60`, spasi berlebih) + fuzz; melewati tengah malam dengan konfirmasi; tumpang tindih (termasuk lewat tengah malam); durasi < 5 menit; tanggal masa depan ditolak; rekap bulan dengan jam palsu (kalender, `/libur`, `/kerja`, subtotal, bulan kosong); lembur berjalan (mulai/selesai/batal, restart server, > 16 jam satu pengingat); idempotensi `client_id` lewat antrean offline (termasuk "mulai" dikirim ulang); callback_data ≤ 64 byte; edit dan hapus dengan konfirmasi; rekap akhir bulan sekali; pengurai tidak mengimpor LLM; jam kerja dan penutup worklog; syarat tanya lembur satu per satu dengan jam palsu (hari libur, sebelum jam pulang + grace, idle, kategori hiburan, DND, sudah ditanya, sudah tercatat), penundaan maks 2, 3 penolakan, penutup saat celah aktivitas, cadangan server 06:00 sekali; bubble pilihan (tanpa fokus sebelum klik, kunci, batas waktu).
+Terukur: `BenchmarkStepOvertime` ≈ 1 µs dan 32 B per sampel 10 detik.
+Belum diuji langsung: bubble pilihan dan item tray di layar Windows asli, memori/CPU proses agen yang berjalan (tidak dijalankan karena akan mengirim data ke server produksi), deteksi kunci layar (dipakai celah aktivitas), `AmbientBlocked` masih kosong (disambung di 12a).
+Menunggu pemilik **[PEMILIK]**: deploy server dan ganti `tunas-agent.exe`; penerimaan di DEPLOY.md bagian 27.
