@@ -18,10 +18,11 @@ const (
 	Senang Form = "senang"
 	Ingat  Form = "ingat"
 	Tegur  Form = "tegur"
+	Haus   Form = "haus" // thirsty: the leaf wilts (the watering game, Fase 12f)
 )
 
 // All lists every form.
-var All = []Form{Biasa, Fokus, Tidur, Senang, Ingat, Tegur}
+var All = []Form{Biasa, Fokus, Tidur, Senang, Ingat, Tegur, Haus}
 
 // Display-only forms: the overlay shows them around a chat (waiting for an
 // answer, a failed request). The state machine never outputs them and they
@@ -62,6 +63,7 @@ type Signals struct {
 	TaskDoneAt   time.Time     // when a task was last completed (zero = none)
 	Override     Form          // manual override ("" = auto)
 	Focusing     bool          // a focus timer session is running (Fase 12d)
+	Thirsty      bool          // the watering game is on and Tunas needs water (Fase 12f)
 }
 
 // Output is what Tunas should show.
@@ -99,6 +101,9 @@ func (m *Machine) Step(s Signals) Output {
 	}
 	if !s.TaskDoneAt.IsZero() && within(now, s.TaskDoneAt, m.cfg.SenangFor) {
 		return Output{Form: Senang, Speech: "Yeay, satu tugas beres! 🎉", Duration: remaining(now, s.TaskDoneAt, m.cfg.SenangFor)}
+	}
+	if s.Thirsty {
+		return Output{Form: Haus}
 	}
 	if s.Idle >= m.cfg.TidurAfterIdle {
 		return Output{Form: Tidur, Speech: "Zzz..."}

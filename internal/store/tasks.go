@@ -57,5 +57,8 @@ func (db *DB) CompleteTask(ctx context.Context, id int64, now time.Time) (Task, 
 		}
 		return insertEvent(ctx, tx, "task.done", map[string]any{"task_id": t.ID, "title": t.Title})
 	})
+	if err == nil && db.AfterTaskDone != nil {
+		db.AfterTaskDone(ctx)
+	}
 	return t, err
 }

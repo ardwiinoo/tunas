@@ -52,6 +52,9 @@ type CalendarSource interface {
 // SlashCommand splits "/name args" (name lower-case letters only).
 func SlashCommand(s string) (name, args string, ok bool) {
 	s = strings.TrimSpace(s)
+	if strings.EqualFold(s, "siram") { // "siram" works without the slash (Fase 12f)
+		return "siram", "", true
+	}
 	if w, rest, ok := focusPhrase(s); ok { // "fokus 25" works without the slash (Fase 12d)
 		return w, rest, true
 	}

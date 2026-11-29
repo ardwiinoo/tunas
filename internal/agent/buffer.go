@@ -73,6 +73,10 @@ create table if not exists focus_queue (      -- focus timer reports until the s
   ended_at integer,                          -- null: only the start is known
   completed integer not null default 0
 );
+create table if not exists pet_queue (        -- waterings made on the laptop, until the server confirms (idempotent on client_id)
+  client_id text primary key,
+  at integer not null
+);
 `
 
 // OpenBuffer opens (or creates) the buffer database.

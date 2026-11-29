@@ -207,6 +207,11 @@ type Overlay struct {
 	wlCh       chan agent.WorklogEvent
 	wlResCh    chan worklogResult
 	wlQueue    atomic.Int32
+	petOn      atomic.Bool  // the watering game is on (set by the agent)
+	petStage   atomic.Int32 // its growth stage 1..6
+	waterCh    chan struct{}
+	// WaterFn waters Tunas (the agent); nil = no game.
+	WaterFn func()
 
 	// worklog calendar card (nil = closed)
 	cal   *Calendar
@@ -254,7 +259,7 @@ func New(cfg config.AgentOverlay, chat ChatAPI, log *slog.Logger) (*Overlay, err
 	return &Overlay{
 		cfg: cfg, log: log, chat: chat, renderer: Procedural{},
 		formCh: make(chan forms.Output, 8), replyCh: make(chan chatResult, 1),
-		wlCh: make(chan agent.WorklogEvent, 4), wlResCh: make(chan worklogResult, 1), calCh: make(chan calResult, 4), tegurCh: make(chan string, 2), choiceCh: make(chan ChoiceAsk, 4), chatCh: make(chan string, 2), sayCh: make(chan sayMsg, 2),
+		wlCh: make(chan agent.WorklogEvent, 4), wlResCh: make(chan worklogResult, 1), calCh: make(chan calResult, 4), tegurCh: make(chan string, 2), choiceCh: make(chan ChoiceAsk, 4), chatCh: make(chan string, 2), sayCh: make(chan sayMsg, 2), waterCh: make(chan struct{}, 2),
 		measure: Measurer(mf), scale: 1, visibleMs: visibleTick,
 	}, nil
 }
@@ -430,7 +435,11 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			pSetForegroundWindow.Call(hwnd) //nolint:errcheck
 		} else {
 			if o.clickHit(lp) == HitChar && o.p.CanReact() {
-				o.reactToClick(now)
+				if o.petOn.Load() && o.WaterFn != nil { // the watering game: a click waters Tunas
+					o.WaterFn()
+				} else {
+					o.reactToClick(now)
+				}
 			} else {
 				o.p.Dismiss(now)
 			}
@@ -664,6 +673,7 @@ func (o *Overlay) tick(now time.Time) {
 	o.drainChoice(now)
 	o.drainChat(now)
 	o.drainSay(now)
+	o.drainWater(now)
 	o.trayTick()
 	o.p.Tick(now)
 	if o.p.KeysWanted() && !wasKeys { // a proposal, or the text box back after a failure
@@ -782,7 +792,7 @@ func (o *Overlay) render(now time.Time) {
 	}
 	look := o.p.Look(now)
 	a := Anim{T: look.T, Motion: motion, Phase: look.Phase, Hop: look.Hop, Still: o.p.NoAnimations,
-		Talk: look.Talk, Nod: look.Nod, Env: look.Env}
+		Talk: look.Talk, Nod: look.Nod, Env: look.Env, Stage: o.p.Stage, Water: look.Water}
 	if o.FocusProgress != nil {
 		if frac, ok := o.FocusProgress(now); ok {
 			a.Progress = frac

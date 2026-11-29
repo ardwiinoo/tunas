@@ -63,6 +63,11 @@ type Agent struct {
 	OnSay func(text string, d time.Duration)
 	// OnFocusEnd tells the overlay a focus session ended (a cheer or a short note).
 	OnFocusEnd func(e FocusEnd)
+	// OnPet reports the watering game state (on, growth stage); OnWater plays the watering
+	// animation; OnPetLevelUp shows the text of a new stage (Fase 12f).
+	OnPet        func(on bool, stage int)
+	OnWater      func()
+	OnPetLevelUp func(text string)
 	// Power reads the battery state for the low-battery warning; nil = none (Fase 12e).
 	Power      PowerSource
 	OnOpenChat func(text string)
@@ -102,6 +107,7 @@ type Agent struct {
 	greet       greetState
 	focus       focusState
 	battery     batteryState
+	pet         petState
 	holdFrom    time.Time // since when a due reminder waits for do-not-disturb to end (a.mu)
 	proj        projectState
 	dom         domainState
@@ -234,12 +240,13 @@ func (a *Agent) SampleOnce(ctx context.Context, interval time.Duration) error {
 	}
 	a.stepFocus(ctx, now)
 	a.stepBattery(ctx, now, idle)
+	a.stepPet(ctx, now, idle)
 
 	a.mu.Lock()
 	a.nextReminder(now)
 	sig := forms.Signals{
 		Now: now, Category: cat, Idle: s.Idle, Override: a.override,
-		ReminderText: a.reminder, ReminderAt: a.remindAt, TaskDoneAt: a.doneAt, Focusing: a.FocusRunning(now),
+		ReminderText: a.reminder, ReminderAt: a.remindAt, TaskDoneAt: a.doneAt, Focusing: a.FocusRunning(now), Thirsty: a.PetThirsty(),
 	}
 	a.mu.Unlock()
 	a.applyForm(a.machine.Step(sig))
@@ -467,6 +474,8 @@ func (a *Agent) HandleEvent(e Event) {
 		}
 	case "focus.start", "focus.cancel":
 		a.focusEvent(e.Type, e.Payload)
+	case "pet.level_up":
+		a.petLevelUp(e.Payload)
 	case "task.created":
 		a.Log.Info("event task.created", "id", e.ID)
 	case "worklog.due", "worklog.closed":

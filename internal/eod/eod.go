@@ -69,6 +69,7 @@ type Input struct {
 	Projects     []store.ProjectTotal
 	WorklogTexts []string
 	Focus        store.FocusTotal // focus timer sessions of the day (Fase 12d)
+	Pet          string           // "Tunas: Semai · streak 5" when the game is on (Fase 12f)
 }
 
 // Report is the text and the suggestions behind its buttons.
@@ -132,6 +133,9 @@ func Build(in Input) Report {
 	if line := focus.Line(in.Focus); line != "" {
 		b.WriteString("\n" + line)
 	}
+	if in.Pet != "" {
+		b.WriteString("\n" + in.Pet)
+	}
 	if n := len(in.WorklogTexts); n == 0 {
 		b.WriteString("\n\nWorklog hari ini: belum ada catatan.")
 	} else {
@@ -155,6 +159,8 @@ type Service struct {
 	Log     *slog.Logger
 	Worklog Worklog
 	Send    func(ctx context.Context, c Card) error // nil = report cannot be sent
+	// PetLine is the one line about the watering game ("" = game off or none). Optional.
+	PetLine func(ctx context.Context) string
 }
 
 // Settings are the report settings.
@@ -205,6 +211,9 @@ func (s *Service) Gather(ctx context.Context, day time.Time) (Input, error) {
 		return Input{}, err
 	}
 	in := Input{Day: day, Loc: s.Loc, Summary: activity.Summarize(bs), Projects: ps, Focus: ft}
+	if s.PetLine != nil {
+		in.Pet = s.PetLine(ctx)
+	}
 	for _, e := range es {
 		in.WorklogTexts = append(in.WorklogTexts, e.Text)
 	}

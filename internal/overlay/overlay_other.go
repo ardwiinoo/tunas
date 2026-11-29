@@ -28,6 +28,7 @@ type Overlay struct {
 	OnTegur       func(working bool)
 	OnChoice      func(kind, id string)
 	FocusProgress func(now time.Time) (float64, bool)
+	WaterFn       func()
 	OnQuit        func()
 	LogPath       string
 }
@@ -52,6 +53,10 @@ func (*Overlay) Ask(ChoiceAsk) {}
 
 // OpenChat does nothing.
 func (*Overlay) OpenChat(string) {}
+
+// SetPet and WaterAnim do nothing.
+func (*Overlay) SetPet(bool, int) {}
+func (*Overlay) WaterAnim()       {}
 
 // Cheer does nothing.
 func (*Overlay) Cheer(string, time.Duration) {}

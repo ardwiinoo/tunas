@@ -26,6 +26,7 @@ type CategorySet struct {
 	DomainBlocklist  []string          // websites that are never recorded (always sent)
 	TegurEnabled     *bool             // /tegur on|off (always sent)
 	Overtime         *OvertimeState    // work hours and the overtime question (always sent)
+	Pet              *PetState         // the watering game (Fase 12f)
 	DNDUntil         *time.Time        // /dnd (always sent; nil = none)
 	AmbientLevel     string            // /cerewet: rendah | sedang | tinggi
 }
@@ -48,6 +49,7 @@ func (c *Client) Categories(ctx context.Context, etag string) (CategorySet, erro
 		DomainBlocklist  []string          `json:"domain_blocklist"`
 		TegurEnabled     *bool             `json:"tegur_enabled"`
 		Overtime         *OvertimeState    `json:"overtime"`
+		Pet              *PetState         `json:"pet"`
 		DNDUntil         *time.Time        `json:"dnd_until"`
 		AmbientLevel     string            `json:"ambient_level"`
 	}
@@ -57,7 +59,7 @@ func (c *Client) Categories(ctx context.Context, etag string) (CategorySet, erro
 	}
 	err := c.do(ctx, http.MethodGet, path, nil, &out)
 	return CategorySet{ETag: out.ETag, Apps: out.Apps, Blocklist: out.Blocklist, DomainCategories: out.DomainCategories,
-		DomainBlocklist: out.DomainBlocklist, TegurEnabled: out.TegurEnabled, Overtime: out.Overtime,
+		DomainBlocklist: out.DomainBlocklist, TegurEnabled: out.TegurEnabled, Overtime: out.Overtime, Pet: out.Pet,
 		DNDUntil: out.DNDUntil, AmbientLevel: out.AmbientLevel}, err
 }
 
@@ -152,6 +154,7 @@ func (a *Agent) RefreshCategories(ctx context.Context, api CategoryAPI) (bool, e
 		a.setTegurEnabled(*set.TegurEnabled)
 	}
 	a.setOvertimeState(set.Overtime)
+	a.setPet(set.Pet)
 	a.setAmbient(set.DNDUntil, set.AmbientLevel)
 	if set.Apps == nil || set.ETag == etag {
 		return false, nil

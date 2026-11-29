@@ -28,6 +28,8 @@ type Anim struct {
 	Nod      float64 // forms.Bicara: nod at the end of a sentence, 0..1
 	Env      float64 // forms.Bicara: 1 while talking, fading to 0 as the mouth closes
 	Progress float64 // a focus session: how far it is in (0,1], 0 = none (a small bar under the character)
+	Stage    int     // the growth stage 1..6 of the watering game (0 = the plain Tunas look)
+	Water    float64 // the watering animation: progress in (0,1), 0 = none
 }
 
 // Palette from PRD 11.1 (premultiplied RGBA).
@@ -60,12 +62,18 @@ func (Procedural) DrawCharacter(c *Canvas, f forms.Form, r Rect, a Anim, s float
 	if f == forms.Fokus {
 		size = 0.92
 	}
+	stage := a.Stage
+	if stage <= 0 || stage > StageFlowering {
+		stage = StageTunas
+	}
+	size *= stageScale(stage)
 	sc := float32(s * size)
 	lw := float32(1.5 * s)
 
 	cx := float32((r.X + r.W/2) * s)
 	cy := float32((r.Y + r.H - 40) * s)
-	if f == forms.Senang && t < 5 { // small hops for 5 s
+	cy += float32((1 - stageScale(stage)) * 38 * s) // a smaller body keeps its feet on the ground
+	if f == forms.Senang && t < 5 {                 // small hops for 5 s
 		cy -= float32(math.Abs(math.Sin(t*math.Pi*2.5)) * 10 * s)
 	}
 	if f == forms.Tidur { // slow breathing
@@ -89,6 +97,12 @@ func (Procedural) DrawCharacter(c *Canvas, f forms.Form, r Rect, a Anim, s float
 		// its width shrinks, flips and grows again (it never hides behind the body)
 		spin = float32(math.Cos(t * math.Pi * 1.2))
 	}
+	if stage == StageSeed {
+		drawSeed(c, cx, cy, sc, lw, !a.Still && math.Mod(t, 4.2) < 0.14)
+		drawWateringCan(c, cx, cy, ry, sc, lw, a.Water, canSide(r))
+		return
+	}
+	drawStageBehind(c, stage, cx, cy, rx, ry, sc, lw, t)
 	drawLeaf(c, cx, cy-ry+2*sc, leafAngle(f, a.Phase, t, motion, a.Still), spin, sc, lw)
 
 	var body Path
@@ -109,6 +123,8 @@ func (Procedural) DrawCharacter(c *Canvas, f forms.Form, r Rect, a Anim, s float
 		mouth = a.Env * math.Abs(math.Sin(a.Talk*math.Pi/2.4))
 	}
 	drawFace(c, f, a.Phase, cx, cy, sc, lw, t, motion, a.Still, mouth)
+	drawStageFront(c, stage, cx, cy, ry, sc, lw)
+	drawWateringCan(c, cx, cy, ry, sc, lw, a.Water, canSide(r))
 	if f == forms.BicaraCari {
 		side := float32(1) // the magnifier goes on the side with room
 		if r.X+r.W/2 > WindowW/2 {
@@ -160,6 +176,8 @@ func leafAngle(f forms.Form, phase int, t, motion float64, still bool) float64 {
 		return 0.15 // upright; the propeller spin is the leaf's width (see spin)
 	case forms.Sedih:
 		return 0.5 + 1.0*math.Min(t/0.4, 1) // wilts over 0.4 s
+	case forms.Haus:
+		return leafWilt(t)
 	case forms.Bicara, forms.BicaraCari:
 		if still {
 			return 0.5
@@ -214,6 +232,9 @@ func drawLeaf(c *Canvas, x, y float32, angle float64, spin, sc, lw float32) {
 }
 
 func drawFace(c *Canvas, f forms.Form, phase int, cx, cy, sc, lw float32, t, motion float64, still bool, mouth float64) {
+	if isThirsty(f) { // the thirsty face is the sad one
+		f = forms.Sedih
+	}
 	ex, ey := 15*sc, -4*sc
 	blink := f == forms.Biasa && (math.Mod(t, 4.2) < 0.14 || (motion > 0.85))
 	crossed := f == forms.Mikir && phase >= 2 && !still && math.Mod(t, 1.2) < 0.6
