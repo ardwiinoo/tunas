@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -275,6 +276,14 @@ func run(cfgPath string, debug, background bool) error {
 	ov.OnTegur = a.TegurAnswer
 	a.OnAsk = ov.Ask
 	a.OnSay = ov.Say
+	focusLines := modeLines(log, "fokus")["selesai"]
+	var focusPicker agent.LinePicker
+	a.OnFocusEnd = func(e agent.FocusEnd) {
+		if e.Completed { // a cancelled or unwatched session says nothing
+			ov.Cheer(focusPicker.Pick(focusLines, "Sesi fokus selesai! Istirahat 5 menit yuk."), 10*time.Second)
+		}
+	}
+	ov.FocusProgress = a.FocusProgress
 	a.SetGreetingLines(modeLines(log, "sapa"))
 	ov.SetClickLines(modeLines(log, "klik")["klik"])
 	a.OnOpenChat = ov.OpenChat
@@ -348,6 +357,9 @@ func (h *host) ExtensionToken() string { return h.token }
 func (h *host) Calendar() overlay.CalendarSource { return calSource{h.cal, h.a} }
 
 func (h *host) Command(ctx context.Context, cmd, args string) (agent.CommandResult, error) {
+	if cmd == "fokus" {
+		return h.focusCommand(ctx, args)
+	}
 	if cmd == "lembur" && !overtime.IsView(args) { // writes keep working offline: queue first, send after
 		res, err := h.a.WriteOvertime(ctx, args)
 		if err != nil {
@@ -383,3 +395,28 @@ func (h *host) DND() time.Time { return h.a.DNDUntil(time.Now()) }
 func (h *host) StartDND(kind string) { h.a.StartDND(context.Background(), kind, time.Now()) }
 
 func (h *host) StopDND() bool { return h.a.ClearLocalDND(context.Background(), time.Now()) }
+
+// focusCommand is "fokus [menit]" / "fokus batal" typed in the bubble, or from a menu item.
+func (h *host) focusCommand(ctx context.Context, args string) (agent.CommandResult, error) {
+	text := func(s string) (agent.CommandResult, error) { return agent.CommandResult{Kind: "text", Text: s}, nil }
+	if args == "batal" || args == "stop" {
+		if !h.a.CancelFocus(ctx, "", true) {
+			return text("Tidak ada sesi fokus yang berjalan.")
+		}
+		return text("Sesi fokus dibatalkan.")
+	}
+	args = strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(args, "menit"), "mnt"), "m"))
+	n, err := agent.ParseFocusMinutes(args)
+	if err != nil {
+		return text("❌ " + err.Error())
+	}
+	s, err := h.a.StartFocus(ctx, n, "", time.Time{})
+	if errors.Is(err, agent.ErrFocusRunning) {
+		left := int(time.Until(s.End()).Minutes()) + 1
+		return text(fmt.Sprintf("Sesi fokus masih berjalan, sisa %d menit. Batalkan dengan: fokus batal", left))
+	}
+	if err != nil {
+		return text("❌ " + err.Error())
+	}
+	return text(fmt.Sprintf("Fokus %d menit dimulai. Bubble ditahan sampai selesai; batalkan dengan: fokus batal", n))
+}

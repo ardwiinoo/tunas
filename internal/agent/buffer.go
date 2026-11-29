@@ -66,6 +66,13 @@ create table if not exists overtime_queue (   -- /lembur commands written on the
   at integer not null,                       -- unix seconds it was typed (the "now" of mulai/selesai)
   created_at integer not null
 );
+create table if not exists focus_queue (      -- focus timer reports until the server confirms; the latest one per session wins
+  client_id text primary key,
+  started_at integer not null,               -- unix seconds
+  minutes integer not null,
+  ended_at integer,                          -- null: only the start is known
+  completed integer not null default 0
+);
 `
 
 // OpenBuffer opens (or creates) the buffer database.

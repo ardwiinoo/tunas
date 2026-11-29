@@ -33,6 +33,7 @@ type Server struct {
 	overtime Overtime
 	ambient  func(ctx context.Context) (until *time.Time, level string, err error) // /dnd and /cerewet (optional)
 	day      func(ctx context.Context) (any, error)                                // GET /v1/agent/day (optional)
+	focus    func(ctx context.Context, r FocusReport) error                        // POST /v1/agent/focus (optional)
 	notify   func(ctx context.Context, text string) error                          // security warnings to the owner (optional)
 	watch    authWatch
 
@@ -69,6 +70,8 @@ type Options struct {
 	Ambient func(ctx context.Context) (until *time.Time, level string, err error)
 	// Day gives the numbers of the morning and end-of-day greetings (Fase 12b). Optional.
 	Day func(ctx context.Context) (any, error)
+	// Focus stores a focus timer report from the laptop (Fase 12d). Optional.
+	Focus func(ctx context.Context, r FocusReport) error
 }
 
 // New builds the HTTP handler.
@@ -81,7 +84,7 @@ func New(log *slog.Logger, o Options) *Server {
 	}
 	s := &Server{log: log, db: o.DB, now: o.Now, mux: http.NewServeMux(),
 		rl: newRateLimiter(o.RatePerMinute, o.RateBurst, o.Now), chat: o.Chat, confirm: o.Confirm, worklog: o.Worklog, summary: o.StatusSummary,
-		calendar: o.Calendar, command: o.Command, notify: o.Notify, overtime: o.Overtime, ambient: o.Ambient, day: o.Day}
+		calendar: o.Calendar, command: o.Command, notify: o.Notify, overtime: o.Overtime, ambient: o.Ambient, day: o.Day, focus: o.Focus}
 	s.mux.HandleFunc("GET /healthz", s.healthz)
 	s.routes()
 	return s

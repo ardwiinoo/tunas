@@ -34,6 +34,7 @@ import (
 	"github.com/ardwiinoo/tunas/internal/devices"
 	"github.com/ardwiinoo/tunas/internal/domaincmd"
 	"github.com/ardwiinoo/tunas/internal/eod"
+	"github.com/ardwiinoo/tunas/internal/focus"
 	"github.com/ardwiinoo/tunas/internal/forms"
 	"github.com/ardwiinoo/tunas/internal/ghbackup"
 	"github.com/ardwiinoo/tunas/internal/holidays"
@@ -218,6 +219,7 @@ func serve() error {
 	}
 	wl.OnSaved = rem.OnSaved
 	quietSvc := &quiet.Service{DB: db, Loc: cfg.Location, Now: time.Now}
+	focusSvc := &focus.Service{DB: db, Now: time.Now, Loc: cfg.Location}
 	daySvc := &dayinfo.Service{WL: wl, Rem: rem}
 	lemSvc := &lembur.Service{WL: wl, Send: wl.Send, SendDoc: wl.SendDoc}
 	wl.ExtraPending = lemSvc.PendingText
@@ -258,6 +260,8 @@ func serve() error {
 			return r, true
 		case "lembur":
 			return lemSvc.Command(ctx, args), true
+		case "fokus":
+			return bot.Reply{Text: focusSvc.Command(ctx, args)}, true
 		case "dnd":
 			return bot.Reply{Text: quietSvc.DND(ctx, args)}, true
 		case "cerewet":

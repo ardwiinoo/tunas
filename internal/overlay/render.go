@@ -19,14 +19,15 @@ type Renderer interface {
 
 // Anim carries the animation clocks for one frame.
 type Anim struct {
-	T      float64 // seconds since the form (or display form) started
-	Motion float64 // short random idle animation in [0,1] (0 = none)
-	Phase  int     // forms.Mikir: 0 mikir, 1 mikir lama, 2 sangat lama
-	Hop    float64 // success hop progress in (0,1), 0 = none
-	Still  bool    // animations off: static poses
-	Talk   float64 // forms.Bicara: characters typed so far (the mouth follows)
-	Nod    float64 // forms.Bicara: nod at the end of a sentence, 0..1
-	Env    float64 // forms.Bicara: 1 while talking, fading to 0 as the mouth closes
+	T        float64 // seconds since the form (or display form) started
+	Motion   float64 // short random idle animation in [0,1] (0 = none)
+	Phase    int     // forms.Mikir: 0 mikir, 1 mikir lama, 2 sangat lama
+	Hop      float64 // success hop progress in (0,1), 0 = none
+	Still    bool    // animations off: static poses
+	Talk     float64 // forms.Bicara: characters typed so far (the mouth follows)
+	Nod      float64 // forms.Bicara: nod at the end of a sentence, 0..1
+	Env      float64 // forms.Bicara: 1 while talking, fading to 0 as the mouth closes
+	Progress float64 // a focus session: how far it is in (0,1], 0 = none (a small bar under the character)
 }
 
 // Palette from PRD 11.1 (premultiplied RGBA).
@@ -356,6 +357,9 @@ func DrawBubble(c *Canvas, b Rect, tailX, s float64) {
 func Frame(c *Canvas, r Renderer, sc Scene, f forms.Form, face font.Face, a Anim, s float64) {
 	c.Clear()
 	r.DrawCharacter(c, f, sc.Char, a, s)
+	if a.Progress > 0 {
+		DrawProgress(c, sc.Char, a.Progress, s)
+	}
 	if sc.Bubble.W > 0 {
 		DrawBubble(c, sc.Bubble, sc.TailX, s)
 		for i, line := range sc.Lines {

@@ -60,7 +60,9 @@ type Agent struct {
 	// opens the chat box with text typed in; OnNote shows a short note.
 	OnAsk func(ChoiceAsk)
 	// OnSay shows a short text bubble for the given time (the morning greeting).
-	OnSay      func(text string, d time.Duration)
+	OnSay func(text string, d time.Duration)
+	// OnFocusEnd tells the overlay a focus session ended (a cheer or a short note).
+	OnFocusEnd func(e FocusEnd)
 	OnOpenChat func(text string)
 	OnNote     func(text string)
 	// Notify reads the Windows notification state (full screen, presentation);
@@ -96,6 +98,7 @@ type Agent struct {
 	ovt         overtimeAsker
 	amb         ambientState
 	greet       greetState
+	focus       focusState
 	holdFrom    time.Time // since when a due reminder waits for do-not-disturb to end (a.mu)
 	proj        projectState
 	dom         domainState
@@ -226,12 +229,13 @@ func (a *Agent) SampleOnce(ctx context.Context, interval time.Duration) error {
 		a.stepOvertime(ctx, now, idle, cat)
 		a.stepGreetings(ctx, now, idle)
 	}
+	a.stepFocus(ctx, now)
 
 	a.mu.Lock()
 	a.nextReminder(now)
 	sig := forms.Signals{
 		Now: now, Category: cat, Idle: s.Idle, Override: a.override,
-		ReminderText: a.reminder, ReminderAt: a.remindAt, TaskDoneAt: a.doneAt,
+		ReminderText: a.reminder, ReminderAt: a.remindAt, TaskDoneAt: a.doneAt, Focusing: a.FocusRunning(now),
 	}
 	a.mu.Unlock()
 	a.applyForm(a.machine.Step(sig))
@@ -457,6 +461,8 @@ func (a *Agent) HandleEvent(e Event) {
 		if age <= time.Duration(a.Cfg.Forms.TaskDoneWindowSeconds)*time.Second {
 			a.doneAt = now
 		}
+	case "focus.start", "focus.cancel":
+		a.focusEvent(e.Type, e.Payload)
 	case "task.created":
 		a.Log.Info("event task.created", "id", e.ID)
 	case "worklog.due", "worklog.closed":

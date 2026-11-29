@@ -21,14 +21,15 @@ type ChatAPI interface {
 
 // Overlay is unavailable outside Windows.
 type Overlay struct {
-	CharacterOff bool
-	OnPause      func(bool)
-	OnProjects   func(bool)
-	OnDomains    func(bool)
-	OnTegur      func(working bool)
-	OnChoice     func(kind, id string)
-	OnQuit       func()
-	LogPath      string
+	CharacterOff  bool
+	OnPause       func(bool)
+	OnProjects    func(bool)
+	OnDomains     func(bool)
+	OnTegur       func(working bool)
+	OnChoice      func(kind, id string)
+	FocusProgress func(now time.Time) (float64, bool)
+	OnQuit        func()
+	LogPath       string
 }
 
 // Configure does nothing.
@@ -51,6 +52,9 @@ func (*Overlay) Ask(ChoiceAsk) {}
 
 // OpenChat does nothing.
 func (*Overlay) OpenChat(string) {}
+
+// Cheer does nothing.
+func (*Overlay) Cheer(string, time.Duration) {}
 
 // Say does nothing.
 func (*Overlay) Say(string, time.Duration) {}

@@ -1,6 +1,7 @@
 package overlay
 
 import (
+	"image/color"
 	"time"
 
 	"github.com/ardwiinoo/tunas/internal/agent"
@@ -73,4 +74,30 @@ func (p *Presenter) Click(now time.Time, pick func(n int) int) Reaction {
 // character, or one showing chatter) and not an answer to something else.
 func (p *Presenter) CanReact() bool {
 	return p.State == Idle || (p.State == Showing && p.cur.kind == kindChatter)
+}
+
+// DrawProgress draws the focus session's small progress bar along the foot of
+// the character's box.
+func DrawProgress(c *Canvas, char Rect, frac float64, s float64) {
+	frac = min(max(frac, 0), 1)
+	x0, x1 := (char.X+14)*s, (char.X+char.W-14)*s
+	y0, y1 := (char.Y+char.H-7)*s, (char.Y+char.H-3)*s
+	r := float32((y1 - y0) / 2)
+	bar := func(xa, xb float64, col color.RGBA) {
+		if xb-xa < 1 {
+			return
+		}
+		var p Path
+		p.MoveTo(float32(xa)+r, float32(y0))
+		p.LineTo(float32(xb)-r, float32(y0))
+		p.QuadTo(float32(xb), float32(y0), float32(xb), float32(y0)+r)
+		p.QuadTo(float32(xb), float32(y1), float32(xb)-r, float32(y1))
+		p.LineTo(float32(xa)+r, float32(y1))
+		p.QuadTo(float32(xa), float32(y1), float32(xa), float32(y0)+r)
+		p.QuadTo(float32(xa), float32(y0), float32(xa)+r, float32(y0))
+		p.Close()
+		c.Fill(&p, col)
+	}
+	bar(x0, x1, hexColor(0x3B6D11, 90))
+	bar(x0, x0+(x1-x0)*frac, ColLeaf)
 }

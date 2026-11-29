@@ -121,3 +121,25 @@ func (s *Server) deleteOvertime(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
+
+// FocusReport is the body of POST /v1/agent/focus: a focus session that
+// started, or (EndedAt set) one that ended.
+type FocusReport struct {
+	ClientID  string     `json:"client_id"`
+	StartedAt time.Time  `json:"started_at"`
+	Minutes   int        `json:"minutes"`
+	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	Completed bool       `json:"completed"`
+}
+
+func (s *Server) postFocus(w http.ResponseWriter, r *http.Request) {
+	var req FocusReport
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := s.focus(r.Context(), req); err != nil {
+		s.overtimeFail(w, "focus report", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}

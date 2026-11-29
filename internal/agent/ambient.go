@@ -238,6 +238,9 @@ func (a *Agent) AmbientCheck(kind string, now time.Time) (ok bool, why string) {
 	if r := a.DNDReason(now); r != "" {
 		return false, "dnd:" + r
 	}
+	if a.FocusRunning(now) { // a focus session holds back every bubble nobody asked for
+		return false, "focus"
+	}
 	a.amb.mu.Lock()
 	defer a.amb.mu.Unlock()
 	return a.budgetAllows(kind, now)

@@ -51,7 +51,7 @@ func TestBuildReport(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		bs = append(bs, store.Bucket{Start: time.Date(2026, 11, 25, 11, 0, 0, 0, jkt).Add(time.Duration(i) * time.Minute), App: "chrome.exe", Category: "browse", ActiveSeconds: 60})
 	}
-	r := Build(Input{Day: day, Loc: jkt, Summary: activity.Summarize(bs),
+	r := Build(Input{Day: day, Loc: jkt, Summary: activity.Summarize(bs), Focus: store.FocusTotal{Done: 2, Minutes: 50, Cancelled: 1},
 		Projects:     []store.ProjectTotal{total("project-A", 110), total("project-B", 45)},
 		WorklogTexts: []string{"rapat", "review project-B"}})
 	for _, want := range []string{
@@ -60,6 +60,7 @@ func TestBuildReport(t *testing.T) {
 		"Proyek:\n• project-A 1j50m (VS Code)\n• project-B 45m (VS Code)",
 		"Aplikasi teratas: Code.exe",
 		"Sesi fokus terpanjang: Code.exe",
+		"🎯 Timer fokus: 2 sesi selesai, 50 menit (1 dibatalkan)",
 		"Worklog hari ini: 2 catatan.",
 		"Belum disebut di worklog:\n• Coding: project-A 1j50m",
 	} {
@@ -71,6 +72,9 @@ func TestBuildReport(t *testing.T) {
 		t.Errorf("suggestions %+v", r.Suggestions)
 	}
 	empty := Build(Input{Day: day, Loc: jkt})
+	if strings.Contains(empty.Text, "Timer fokus") {
+		t.Errorf("a day without sessions got a focus line: %s", empty.Text)
+	}
 	if !strings.Contains(empty.Text, "Belum ada data aktivitas") || !strings.Contains(empty.Text, "belum ada catatan") || len(empty.Suggestions) != 0 {
 		t.Errorf("empty day:\n%s", empty.Text)
 	}

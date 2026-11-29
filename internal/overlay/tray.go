@@ -107,6 +107,7 @@ const (
 	CmdDNDTomorrow
 	CmdDNDOff
 	CmdFocus
+	CmdFocusCancel
 	CmdWater
 	CmdAlwaysVisible
 	CmdCalendar
@@ -144,6 +145,7 @@ type MenuInfo struct {
 	HasConfigDir    bool
 	CharacterAlways bool   // "Karakter selalu tampil"
 	FocusAvailable  bool   // the focus timer exists (Fase 12d)
+	FocusRunning    bool   // a focus session is running
 	GameOn          bool   // the watering game is on (Fase 12f)
 	DNDUntil        string // "HH:MM" while do-not-disturb is on, else ""
 }

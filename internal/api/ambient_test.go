@@ -68,3 +68,42 @@ func TestDayEndpoint(t *testing.T) {
 		t.Fatal("no source configured must be 404, not a crash")
 	}
 }
+
+func TestFocusEndpoint(t *testing.T) {
+	h := newHarness(t)
+	db := storetest.New(t)
+	_, token, _ := db.CreateDevice(context.Background(), "laptop")
+	var got []FocusReport
+	h.srv = httptest.NewServer(New(slog.New(slog.DiscardHandler), Options{DB: db,
+		Focus: func(_ context.Context, r FocusReport) error {
+			if r.Minutes < 5 {
+				return &WorklogInputError{Reason: "lama sesi 5 sampai 120 menit"}
+			}
+			got = append(got, r)
+			return nil
+		}}))
+	t.Cleanup(h.srv.Close)
+	ok := map[string]any{"client_id": "6f0f2f3e-0000-4000-8000-000000000001", "started_at": "2026-11-30T10:00:00Z", "minutes": 25,
+		"ended_at": "2026-11-30T10:25:00Z", "completed": true}
+	if code, out := h.do("POST", "/v1/agent/focus", token, ok); code != 200 || out["ok"] != true {
+		t.Fatalf("focus %d %v", code, out)
+	}
+	if len(got) != 1 || !got[0].Completed || got[0].EndedAt == nil || got[0].Minutes != 25 {
+		t.Fatalf("report = %+v", got)
+	}
+	if code, out := h.do("POST", "/v1/agent/focus", token, map[string]any{"client_id": "x", "started_at": "2026-11-30T10:00:00Z", "minutes": 2}); code != 400 || out["error"] != "lama sesi 5 sampai 120 menit" {
+		t.Fatalf("invalid %d %v", code, out)
+	}
+	if code, _ := h.do("POST", "/v1/agent/focus", token, map[string]any{"started_at": "bukan waktu", "minutes": 25}); code != 400 {
+		t.Fatal("a bad timestamp is 400")
+	}
+	if code, _ := h.do("POST", "/v1/agent/focus", "", ok); code != 401 {
+		t.Fatal("needs the device token")
+	}
+	h2 := newHarness(t)
+	h2.srv = httptest.NewServer(New(slog.New(slog.DiscardHandler), Options{DB: db}))
+	t.Cleanup(h2.srv.Close)
+	if code, _ := h2.do("POST", "/v1/agent/focus", token, ok); code != 404 {
+		t.Fatal("no source configured must be 404")
+	}
+}

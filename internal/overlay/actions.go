@@ -43,6 +43,9 @@ func Actions(i MenuInfo) []Action {
 	if i.FocusAvailable {
 		out = append(out, both(MenuItem{ID: CmdFocus, Text: "Fokus…"}))
 	}
+	if i.FocusRunning {
+		out = append(out, both(MenuItem{ID: CmdFocusCancel, Text: "Batalkan fokus", Checked: true}))
+	}
 	out = append(out,
 		both(MenuItem{ID: CmdDND30, Text: "Jangan ganggu 30 menit"}),
 		tray(MenuItem{ID: CmdDND60, Text: "Jangan ganggu 1 jam"}),
