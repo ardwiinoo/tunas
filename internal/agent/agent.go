@@ -108,6 +108,7 @@ type Agent struct {
 	focus       focusState
 	battery     batteryState
 	pet         petState
+	mood        moodState
 	holdFrom    time.Time // since when a due reminder waits for do-not-disturb to end (a.mu)
 	proj        projectState
 	dom         domainState
@@ -142,6 +143,11 @@ func FormsConfig(c config.AgentForms) forms.Config {
 		ReminderFor:    time.Duration(c.ReminderDisplaySeconds) * s,
 		IdleMotionMin:  time.Duration(c.IdleMotionMinMinutes) * m,
 		IdleMotionMax:  time.Duration(c.IdleMotionMaxMinutes) * m,
+
+		NgantukAfterIdle: time.Duration(c.NgantukAfterIdleMinutes) * m,
+		NightFrom:        c.NightFromHour,
+		NightTo:          c.NightToHour,
+		NgopiFor:         time.Duration(c.NgopiMinutes) * m,
 	}
 }
 
@@ -248,6 +254,7 @@ func (a *Agent) SampleOnce(ctx context.Context, interval time.Duration) error {
 		Now: now, Category: cat, Idle: s.Idle, Override: a.override,
 		ReminderText: a.reminder, ReminderAt: a.remindAt, TaskDoneAt: a.doneAt, Focusing: a.FocusRunning(now), Thirsty: a.PetThirsty(),
 	}
+	sig.SemangatAt, sig.KagetAt, sig.CoffeeAt = a.moodTimes()
 	a.mu.Unlock()
 	a.applyForm(a.machine.Step(sig))
 	return nil

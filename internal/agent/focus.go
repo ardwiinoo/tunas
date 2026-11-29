@@ -346,6 +346,8 @@ func (a *Agent) stepFocus(ctx context.Context, now time.Time) {
 	}
 	a.report(ctx, FocusReport{ClientID: s.ClientID, StartedAt: s.StartedAt, Minutes: s.Minutes, EndedAt: &end, Completed: true})
 	a.Log.Info("focus session completed", "minutes", s.Minutes)
+	a.cheer()
+	a.coffeeBreak()
 	if a.OnFocusEnd != nil {
 		a.OnFocusEnd(FocusEnd{Minutes: s.Minutes, Completed: true})
 	}

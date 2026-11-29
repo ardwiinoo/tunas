@@ -222,6 +222,11 @@ type Overlay struct {
 	choiceWait   []pendingChoice // questions the bubble was too busy for, retried until they expire
 	chatCh       chan string     // texts to open the chat box with
 	lastIdleDraw time.Time       // when the lone idle character was last drawn
+	// Eco says that animations should rest (full screen, locked screen,
+	// battery saver); set by the agent, nil = never. eco is its last answer.
+	Eco        func() bool
+	eco        bool
+	ecoChecked time.Time
 	// FocusProgress says how far a running focus session is (set by the agent); nil = no timer.
 	FocusProgress func(now time.Time) (float64, bool)
 	sayCh         chan sayMsg // short text bubbles (greetings)
@@ -304,8 +309,6 @@ type chatResult struct {
 const (
 	chatTimeout  = 25 * time.Second // the server gives up on the LLM after ~20 s
 	fontSize     = 14
-	visibleTick  = 66  // ms (~15 fps; slow animations do not need more)
-	hiddenTick   = 200 // ms (5 ticks/s, nothing drawn)
 	defaultClass = "TunasOverlay"
 )
 
@@ -675,6 +678,7 @@ func (o *Overlay) tick(now time.Time) {
 	o.drainSay(now)
 	o.drainWater(now)
 	o.trayTick()
+	o.updateEco(now)
 	o.p.Tick(now)
 	if o.p.KeysWanted() && !wasKeys { // a proposal, or the text box back after a failure
 		pSetForegroundWindow.Call(o.hwnd) //nolint:errcheck
@@ -791,7 +795,7 @@ func (o *Overlay) render(now time.Time) {
 		sc.Bubble.W = 0 // hop first, then the answer is typed out
 	}
 	look := o.p.Look(now)
-	a := Anim{T: look.T, Motion: motion, Phase: look.Phase, Hop: look.Hop, Still: o.p.NoAnimations,
+	a := Anim{T: look.T, Motion: motion, Phase: look.Phase, Hop: look.Hop, Still: o.p.NoAnimations || o.eco,
 		Talk: look.Talk, Nod: look.Nod, Env: look.Env, Stage: o.p.Stage, Water: look.Water}
 	if o.FocusProgress != nil {
 		if frac, ok := o.FocusProgress(now); ok {

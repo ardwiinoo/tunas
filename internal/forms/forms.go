@@ -19,10 +19,16 @@ const (
 	Ingat  Form = "ingat"
 	Tegur  Form = "tegur"
 	Haus   Form = "haus" // thirsty: the leaf wilts (the watering game, Fase 12f)
+
+	// Fase 14a: ambient expressions (no bubble of their own).
+	Ngantuk  Form = "ngantuk"  // drowsy: late at night or a few minutes idle; yawns now and then
+	Semangat Form = "semangat" // cheerful: a new stage, a streak of 5 days, a finished focus session
+	Kaget    Form = "kaget"    // startled: beside a critical battery warning
+	Ngopi    Form = "ngopi"    // a coffee break after a finished focus session
 )
 
 // All lists every form.
-var All = []Form{Biasa, Fokus, Tidur, Senang, Ingat, Tegur, Haus}
+var All = []Form{Biasa, Fokus, Tidur, Senang, Ingat, Tegur, Haus, Ngantuk, Semangat, Kaget, Ngopi}
 
 // Display-only forms: the overlay shows them around a chat (waiting for an
 // answer, a failed request). The state machine never outputs them and they
@@ -51,6 +57,59 @@ type Config struct {
 	ReminderFor    time.Duration // how long ingat is shown
 	IdleMotionMin  time.Duration // random idle motion interval on biasa (3m..7m)
 	IdleMotionMax  time.Duration
+	// Fase 14a (zero = the default below)
+	NgantukAfterIdle time.Duration // idle before ngantuk (5m)
+	NightFrom        int           // local hour the night starts (22)
+	NightTo          int           // local hour the night ends (5)
+	SemangatFor      time.Duration // how long semangat is shown (5s)
+	KagetFor         time.Duration // how long kaget is shown (4s)
+	NgopiFor         time.Duration // the coffee break (5m)
+}
+
+// Defaults of the Fase 14a settings.
+const (
+	DefaultNgantukAfterIdle = 5 * time.Minute
+	DefaultNightFrom        = 22
+	DefaultNightTo          = 5
+	DefaultSemangatFor      = 5 * time.Second
+	DefaultKagetFor         = 4 * time.Second
+	DefaultNgopiFor         = 5 * time.Minute
+	// NgopiGrace: input right after the session ended (the finishing bubble,
+	// a mouse nudge) does not end the break; later input does.
+	NgopiGrace = 15 * time.Second
+)
+
+func (c Config) ngantukAfter() time.Duration {
+	if c.NgantukAfterIdle > 0 {
+		return c.NgantukAfterIdle
+	}
+	return DefaultNgantukAfterIdle
+}
+
+func (c Config) night() (from, to int) {
+	from, to = c.NightFrom, c.NightTo
+	if from == 0 && to == 0 {
+		return DefaultNightFrom, DefaultNightTo
+	}
+	return from, to
+}
+
+func orDur(d, def time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return def
+}
+
+// IsNight reports whether the local hour of t is in the night window (from..to
+// across midnight, to exclusive).
+func (c Config) IsNight(t time.Time) bool {
+	from, to := c.night()
+	h := t.Hour()
+	if from > to {
+		return h >= from || h < to
+	}
+	return h >= from && h < to
 }
 
 // Signals are the inputs at one instant.
@@ -64,6 +123,9 @@ type Signals struct {
 	Override     Form          // manual override ("" = auto)
 	Focusing     bool          // a focus timer session is running (Fase 12d)
 	Thirsty      bool          // the watering game is on and Tunas needs water (Fase 12f)
+	SemangatAt   time.Time     // a new stage, a 5-day streak or a finished focus session (zero = none)
+	KagetAt      time.Time     // a critical battery warning (zero = none)
+	CoffeeAt     time.Time     // a focus session was completed (zero = none): the coffee break follows
 }
 
 // Output is what Tunas should show.
@@ -99,11 +161,23 @@ func (m *Machine) Step(s Signals) Output {
 	if !s.ReminderAt.IsZero() && within(now, s.ReminderAt, m.cfg.ReminderFor) {
 		return Output{Form: Ingat, Speech: s.ReminderText, Duration: remaining(now, s.ReminderAt, m.cfg.ReminderFor)}
 	}
+	if !s.KagetAt.IsZero() && within(now, s.KagetAt, orDur(m.cfg.KagetFor, DefaultKagetFor)) {
+		return Output{Form: Kaget, Duration: remaining(now, s.KagetAt, orDur(m.cfg.KagetFor, DefaultKagetFor))}
+	}
+	if !s.SemangatAt.IsZero() && within(now, s.SemangatAt, orDur(m.cfg.SemangatFor, DefaultSemangatFor)) {
+		return Output{Form: Semangat, Duration: remaining(now, s.SemangatAt, orDur(m.cfg.SemangatFor, DefaultSemangatFor))}
+	}
 	if !s.TaskDoneAt.IsZero() && within(now, s.TaskDoneAt, m.cfg.SenangFor) {
 		return Output{Form: Senang, Speech: "Yeay, satu tugas beres! 🎉", Duration: remaining(now, s.TaskDoneAt, m.cfg.SenangFor)}
 	}
 	if s.Thirsty {
 		return Output{Form: Haus}
+	}
+	if m.coffeeBreak(s) {
+		return Output{Form: Ngopi}
+	}
+	if m.drowsy(s) {
+		return Output{Form: Ngantuk}
 	}
 	if s.Idle >= m.cfg.TidurAfterIdle {
 		return Output{Form: Tidur, Speech: "Zzz..."}
@@ -119,6 +193,33 @@ func (m *Machine) Step(s Signals) Output {
 		m.scheduleMotion(now)
 	}
 	return out
+}
+
+// coffeeBreak: the break after a completed focus session runs for NgopiFor,
+// and ends when a new session starts or the owner is active again (input later
+// than NgopiGrace after the session ended).
+func (m *Machine) coffeeBreak(s Signals) bool {
+	if s.CoffeeAt.IsZero() || s.Focusing {
+		return false
+	}
+	d := orDur(m.cfg.NgopiFor, DefaultNgopiFor)
+	if !within(s.Now, s.CoffeeAt, d) {
+		return false
+	}
+	since := s.Now.Sub(s.CoffeeAt)
+	return !(since > NgopiGrace && s.Idle < since-NgopiGrace)
+}
+
+// drowsy: late at night while the laptop is in use, or idle for a few minutes
+// (before tidur takes over).
+func (m *Machine) drowsy(s Signals) bool {
+	if s.Idle >= m.cfg.TidurAfterIdle {
+		return false
+	}
+	if !s.Now.IsZero() && m.cfg.IsNight(s.Now) {
+		return true
+	}
+	return s.Idle >= m.cfg.ngantukAfter()
 }
 
 func (m *Machine) scheduleMotion(now time.Time) {

@@ -79,6 +79,11 @@ func (Procedural) DrawCharacter(c *Canvas, f forms.Form, r Rect, a Anim, s float
 	if f == forms.Tidur { // slow breathing
 		cy += float32(math.Sin(t*1.5) * 1.2 * s)
 	}
+	if expressive(f) {
+		dx, dy := expressiveOffset(f, t, a.Still)
+		cx += float32(dx * s)
+		cy += float32(dy * s)
+	}
 	if a.Hop > 0 && !a.Still { // one small hop on success
 		cy -= float32(math.Sin(a.Hop*math.Pi) * 9 * s)
 	}
@@ -125,6 +130,9 @@ func (Procedural) DrawCharacter(c *Canvas, f forms.Form, r Rect, a Anim, s float
 	drawFace(c, f, a.Phase, cx, cy, sc, lw, t, motion, a.Still, mouth)
 	drawStageFront(c, stage, cx, cy, ry, sc, lw)
 	drawWateringCan(c, cx, cy, ry, sc, lw, a.Water, canSide(r))
+	if expressive(f) {
+		drawExpressiveExtras(c, f, cx, cy, rx, ry, sc, lw, t, a.Still, canSide(r))
+	}
 	if f == forms.BicaraCari {
 		side := float32(1) // the magnifier goes on the side with room
 		if r.X+r.W/2 > WindowW/2 {
@@ -183,7 +191,14 @@ func leafAngle(f forms.Form, phase int, t, motion float64, still bool) float64 {
 			return 0.5
 		}
 		return 0.5 + math.Sin(t*5)*0.10 // a small sway while talking
-	case forms.Fokus, forms.Ingat, forms.Tegur:
+	case forms.Ngantuk, forms.Semangat, forms.Kaget, forms.Ngopi:
+		return expressiveLeaf(f, t, still)
+	case forms.Fokus:
+		if still {
+			return 0
+		}
+		return math.Sin(t*0.9) * 0.05 // a slow, small sway
+	case forms.Ingat, forms.Tegur:
 		return 0
 	case forms.Tidur:
 		return 1.75 // droops sideways
@@ -235,8 +250,16 @@ func drawFace(c *Canvas, f forms.Form, phase int, cx, cy, sc, lw float32, t, mot
 	if isThirsty(f) { // the thirsty face is the sad one
 		f = forms.Sedih
 	}
+	if expressive(f) {
+		drawExpressiveFace(c, f, cx, cy, sc, lw, t, still)
+		return
+	}
 	ex, ey := 15*sc, -4*sc
-	blink := f == forms.Biasa && (math.Mod(t, 4.2) < 0.14 || (motion > 0.85))
+	gx := float32(0) // the eyes glance to a side now and then (biasa and fokus)
+	if !still && f == forms.Biasa {
+		gx = float32(idleGlance(t, 1)) * 3 * sc
+	}
+	blink := f == forms.Biasa && ((!still && idleBlink(t, 1)) || motion > 0.85)
 	crossed := f == forms.Mikir && phase >= 2 && !still && math.Mod(t, 1.2) < 0.6
 	var p Path
 	switch {
@@ -266,9 +289,16 @@ func drawFace(c *Canvas, f forms.Form, phase int, cx, cy, sc, lw float32, t, mot
 		b.LineTo(cx+ex-5*sc, cy+ey-10*sc)
 		c.Stroke(&b, lw*1.2, ColFace)
 	case blink, f == forms.Fokus:
+		half := 5 * sc
+		if !still && f == forms.Fokus { // narrowed eyes: they glance aside and squeeze at a blink
+			gx = float32(idleGlance(t, 2)) * 2.5 * sc
+			if idleBlink(t, 2) {
+				half = 1.8 * sc
+			}
+		}
 		for _, sx := range []float32{-1, 1} {
-			p.MoveTo(cx+sx*ex-5*sc, cy+ey)
-			p.LineTo(cx+sx*ex+5*sc, cy+ey)
+			p.MoveTo(cx+sx*ex-half+gx, cy+ey)
+			p.LineTo(cx+sx*ex+half+gx, cy+ey)
 		}
 		c.Stroke(&p, lw*1.6, ColFace)
 	case f == forms.Tidur: // closed arcs
@@ -288,8 +318,8 @@ func drawFace(c *Canvas, f forms.Form, phase int, cx, cy, sc, lw float32, t, mot
 		if f == forms.Ingat {
 			r = 6 * sc
 		}
-		p.Ellipse(cx-ex, cy+ey, r, r)
-		p.Ellipse(cx+ex, cy+ey, r, r)
+		p.Ellipse(cx-ex+gx, cy+ey, r, r)
+		p.Ellipse(cx+ex+gx, cy+ey, r, r)
 		c.Fill(&p, ColFace)
 		if f == forms.Tegur { // slanted brows
 			var b Path
