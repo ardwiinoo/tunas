@@ -290,6 +290,14 @@ func (a *Agent) AnswerChoice(ctx context.Context, kind, id string) {
 		if id == "off" {
 			cmd, o.ask.NoStreak = "ingatkan off", 0
 		}
+	case kindAskHaus:
+		if id == "water" {
+			o.mu.Unlock()
+			if err := a.Water(ctx); err != nil {
+				a.Log.Info("thirst bubble answer", "err", err)
+			}
+			return
+		}
 	case kindAskClose:
 		switch id {
 		case "close":

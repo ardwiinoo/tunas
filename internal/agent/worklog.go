@@ -138,7 +138,12 @@ func (a *Agent) FlushWorklog(ctx context.Context) (int, error) {
 		return n, err
 	}
 	k, err := a.flushFocus(ctx)
-	return n + k, err
+	n += k
+	if err != nil {
+		return n, err
+	}
+	w, err := a.flushPet(ctx)
+	return n + w, err
 }
 
 // QueuedWorklog is the number of entries waiting to be sent (tray menu).
@@ -147,7 +152,7 @@ func (a *Agent) QueuedWorklog(ctx context.Context) int {
 	if err != nil {
 		return 0
 	}
-	return len(items) + a.queuedOvertime(ctx) + a.queuedFocus(ctx)
+	return len(items) + a.queuedOvertime(ctx) + a.queuedFocus(ctx) + a.queuedPet(ctx)
 }
 
 func (a *Agent) queueChanged(ctx context.Context) {

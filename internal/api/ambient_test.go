@@ -107,3 +107,62 @@ func TestFocusEndpoint(t *testing.T) {
 		t.Fatal("no source configured must be 404")
 	}
 }
+
+type fakePet struct {
+	off   bool
+	water map[string]int
+}
+
+func (f *fakePet) State(context.Context) (any, error) {
+	return map[string]any{"on": !f.off, "stage": 3, "water": 72, "thirsty": false}, nil
+}
+
+func (f *fakePet) Water(_ context.Context, id string) (any, error) {
+	if f.off {
+		return nil, ErrPetOff
+	}
+	f.water[id]++
+	return map[string]any{"duplicate": f.water[id] > 1, "xp": 5}, nil
+}
+
+func TestPetEndpointsAndState(t *testing.T) {
+	h := newHarness(t)
+	db := storetest.New(t)
+	_, token, _ := db.CreateDevice(context.Background(), "laptop")
+	fp := &fakePet{water: map[string]int{}}
+	h.srv = httptest.NewServer(New(slog.New(slog.DiscardHandler), Options{DB: db, Pet: fp}))
+	t.Cleanup(h.srv.Close)
+	id := "6f0f2f3e-0000-4000-8000-000000000001"
+	if code, out := h.do("POST", "/v1/agent/pet/water", token, map[string]string{"client_id": id}); code != 200 || out["duplicate"] != false || out["xp"] != float64(5) {
+		t.Fatalf("water %d %v", code, out)
+	}
+	if code, out := h.do("POST", "/v1/agent/pet/water", token, map[string]string{"client_id": id}); code != 200 || out["duplicate"] != true {
+		t.Fatalf("resend %d %v", code, out)
+	}
+	for _, bad := range []string{"", "abc", "6f0f2f3e-0000-4000-8000-00000000000g"} {
+		if code, _ := h.do("POST", "/v1/agent/pet/water", token, map[string]string{"client_id": bad}); code != 400 {
+			t.Errorf("client id %q = %d, want 400", bad, code)
+		}
+	}
+	if code, _ := h.do("POST", "/v1/agent/pet/water", "", map[string]string{"client_id": id}); code != 401 {
+		t.Fatal("needs the device token")
+	}
+	if code, out := h.do("GET", "/v1/agent/state", token, nil); code != 200 {
+		t.Fatalf("state %d", code)
+	} else if p, _ := out["pet"].(map[string]any); p["stage"] != float64(3) || p["water"] != float64(72) {
+		t.Fatalf("state has no pet part: %v", out)
+	}
+	fp.off = true
+	if code, out := h.do("POST", "/v1/agent/pet/water", token, map[string]string{"client_id": "6f0f2f3e-0000-4000-8000-000000000002"}); code != 409 || out["error"] != "permainan mati" {
+		t.Fatalf("game off %d %v", code, out)
+	}
+	h2 := newHarness(t)
+	h2.srv = httptest.NewServer(New(slog.New(slog.DiscardHandler), Options{DB: db}))
+	t.Cleanup(h2.srv.Close)
+	if code, _ := h2.do("POST", "/v1/agent/pet/water", token, map[string]string{"client_id": id}); code != 404 {
+		t.Fatal("no game configured must be 404")
+	}
+	if code, out := h2.do("GET", "/v1/agent/state", token, nil); code != 200 || out["pet"] != nil {
+		t.Fatalf("state without the game %d %v", code, out["pet"])
+	}
+}

@@ -113,7 +113,7 @@ func (o *Overlay) SetClickLines(lines []string) { o.p.SetClickLines(lines) }
 // idleCharacter reports whether the character stays on screen with nothing to say
 // ("Karakter selalu tampil"), so that it can be clicked.
 func (o *Overlay) idleCharacter() bool {
-	return (o.tray.State.CharacterAlways || o.focusRunning()) && !o.charHidden && !o.CharacterOff
+	return (o.tray.State.CharacterAlways || o.focusRunning() || o.p.Watering(time.Now())) && !o.charHidden && !o.CharacterOff
 }
 
 // clickHit says what a mouse message at lp (client pixels) landed on.
@@ -186,4 +186,37 @@ func (o *Overlay) runSlash(cmd, args string) {
 		}
 		o.Say(agent.PlainText(r.Text), 6*time.Second)
 	}()
+}
+
+// SetPet tells the overlay the watering game's state: on, and the growth stage.
+// Safe from any goroutine.
+func (o *Overlay) SetPet(on bool, stage int) {
+	o.petOn.Store(on)
+	if !on {
+		stage = 0 // the game off shows the plain Tunas
+	}
+	o.petStage.Store(int32(stage))
+}
+
+// WaterAnim plays the watering animation. Safe from any goroutine.
+func (o *Overlay) WaterAnim() {
+	select {
+	case o.waterCh <- struct{}{}:
+	default:
+	}
+}
+
+func (o *Overlay) drainWater(now time.Time) {
+	o.p.SetStage(int(o.petStage.Load()))
+	for {
+		select {
+		case <-o.waterCh:
+			if o.charHidden || o.CharacterOff {
+				continue
+			}
+			o.p.StartWater(now)
+		default:
+			return
+		}
+	}
 }

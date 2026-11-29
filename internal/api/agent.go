@@ -55,6 +55,9 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	if s.focus != nil {
 		mux.Handle("POST /v1/agent/focus", s.auth(s.postFocus))
 	}
+	if s.pet != nil {
+		mux.Handle("POST /v1/agent/pet/water", s.auth(s.postPetWater))
+	}
 	if s.day != nil {
 		mux.Handle("GET /v1/agent/day", s.auth(s.getDay))
 	}
@@ -265,6 +268,14 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
 		merged["d:"+k] = v
 	}
 	etag := store.CategoriesETag(merged)
+	var petState any
+	if s.pet != nil {
+		if petState, err = s.pet.State(r.Context()); err != nil {
+			s.log.Error("get pet state failed", "err", err)
+			writeError(w, http.StatusInternalServerError, errInternal)
+			return
+		}
+	}
 	var dndUntil *time.Time
 	ambientLevel := "sedang"
 	if s.ambient != nil {
@@ -284,7 +295,7 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{"form_override": override, "now": s.now(), "categories_etag": etag,
 		"project_blocklist": blocklist, "domain_blocklist": domBlock, "tegur_enabled": tegurOn, "overtime": ot,
-		"dnd_until": dndUntil, "ambient_level": ambientLevel}
+		"dnd_until": dndUntil, "ambient_level": ambientLevel, "pet": petState}
 	if r.URL.Query().Get("categories_etag") != etag { // the agent already has these mappings otherwise
 		out["app_categories"] = cats
 		out["domain_categories"] = domCats

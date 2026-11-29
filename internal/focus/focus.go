@@ -68,6 +68,8 @@ type Service struct {
 	DB  *store.DB
 	Now func() time.Time
 	Loc *time.Location
+	// OnCompleted is called once when a session ran its full time (minutes planned). Optional.
+	OnCompleted func(ctx context.Context, minutes int)
 }
 
 const trouble = "Maaf, ada gangguan di server. Coba lagi sebentar."
@@ -156,8 +158,17 @@ func (s *Service) Apply(ctx context.Context, r Report) error {
 	if r.EndedAt == nil {
 		return nil
 	}
-	_, err := s.DB.EndFocus(ctx, r.ClientID, *r.EndedAt, r.Completed)
-	return err
+	before, err := s.DB.FocusByClientID(ctx, r.ClientID)
+	if err != nil {
+		return err
+	}
+	if _, err := s.DB.EndFocus(ctx, r.ClientID, *r.EndedAt, r.Completed); err != nil {
+		return err
+	}
+	if r.Completed && before.EndedAt == nil && s.OnCompleted != nil { // the first time only: a resend does not count again
+		s.OnCompleted(ctx, r.Minutes)
+	}
+	return nil
 }
 
 // Line is the focus line of /today and the end-of-day report ("" when there

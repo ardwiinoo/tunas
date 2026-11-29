@@ -22,6 +22,8 @@ var ErrNotFound = errors.New("not found")
 type DB struct {
 	Pool   *pgxpool.Pool
 	events broadcaster
+	// AfterTaskDone is called after a task was completed (the watering game gives XP). Optional.
+	AfterTaskDone func(ctx context.Context)
 }
 
 // Open connects to Postgres. maxConns keeps memory small on the VPS.

@@ -149,7 +149,7 @@ func (o *Overlay) trayRemove() {
 
 // menuInfo is what both menus show, read when one opens.
 func (o *Overlay) menuInfo() MenuInfo {
-	info := MenuInfo{CharacterAlways: o.tray.State.CharacterAlways, FocusAvailable: true, FocusRunning: o.focusRunning(),
+	info := MenuInfo{CharacterAlways: o.tray.State.CharacterAlways, FocusAvailable: true, FocusRunning: o.focusRunning(), GameOn: o.petOn.Load(),
 		Status: "Tunas", Queued: int(o.wlQueue.Load()), Paused: o.paused,
 		WorklogBubbles: o.tray.State.WorklogBubbles, Projects: o.tray.State.ProjectsEnabled, Domains: o.tray.State.DomainsEnabled, CharacterShown: !o.charHidden,
 		HasLog: o.LogPath != "", HasConfigDir: o.tray.ConfigDir != "",
@@ -278,6 +278,10 @@ func (o *Overlay) trayCommand(cmd int, info MenuInfo) {
 		o.tray.State.CharacterAlways = !o.tray.State.CharacterAlways
 		o.saveState()
 		o.sync(now)
+	case CmdWater:
+		if o.WaterFn != nil {
+			o.WaterFn()
+		}
 	case CmdFocusCancel:
 		o.runSlash("fokus", "batal")
 	case CmdFocus:

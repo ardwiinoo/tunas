@@ -61,6 +61,7 @@ const helpText = `Halo, aku Tunas 🌱
 /lembur 19:00-22:30 [catatan] — catat lembur; /lembur (rekap bulan ini), mulai, selesai, batal
 /jamkerja [08:00-17:00] — jam kerja (dipakai penutup worklog dan fitur lain)
 /dnd [30m|1j|besok|off] — jangan ganggu (karakter diam); /cerewet [rendah|sedang|tinggi] — batas bubble per hari
+/tunas [game on|off] — Tunas tumbuh (permainan siram); /siram — siram Tunas
 /fokus [menit] — timer fokus (bawaan 25, 5 sampai 120 menit); /fokus batal
 /domain [hari|minggu] — waktu per situs (hanya nama domain); /domain <situs> <kategori>|blok|hapus
 /proyek [hari|minggu|bulan] — waktu per proyek coding; /proyek alias|blok|hapus <nama>

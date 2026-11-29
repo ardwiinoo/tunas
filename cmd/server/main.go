@@ -43,6 +43,7 @@ import (
 	"github.com/ardwiinoo/tunas/internal/llmstats"
 	"github.com/ardwiinoo/tunas/internal/ops"
 	"github.com/ardwiinoo/tunas/internal/overtime"
+	"github.com/ardwiinoo/tunas/internal/pet"
 	"github.com/ardwiinoo/tunas/internal/projreport"
 	"github.com/ardwiinoo/tunas/internal/quiet"
 	"github.com/ardwiinoo/tunas/internal/reminders"
@@ -217,9 +218,26 @@ func serve() error {
 	} else {
 		log.Info("worklog GitHub backup off (GITHUB_BACKUP_TOKEN/GITHUB_BACKUP_REPO empty)")
 	}
-	wl.OnSaved = rem.OnSaved
+	petSvc := &pet.Service{DB: db, WL: wl, Now: time.Now, Loc: cfg.Location}
+	eodSvc.PetLine = petSvc.Line
+	db.AfterTaskDone = func(ctx context.Context) {
+		if err := petSvc.AfterTask(ctx); err != nil {
+			log.Warn("pet xp for a task failed", "err", err)
+		}
+	}
+	wl.OnSaved = func(ctx context.Context, e store.WorklogEntry, via string, promptID int64) {
+		rem.OnSaved(ctx, e, via, promptID)
+		if err := petSvc.AfterWorklog(ctx, e.Date); err != nil {
+			log.Warn("pet xp for a worklog failed", "err", err)
+		}
+	}
 	quietSvc := &quiet.Service{DB: db, Loc: cfg.Location, Now: time.Now}
 	focusSvc := &focus.Service{DB: db, Now: time.Now, Loc: cfg.Location}
+	focusSvc.OnCompleted = func(ctx context.Context, minutes int) {
+		if err := petSvc.AfterFocus(ctx, minutes); err != nil {
+			log.Warn("pet xp for a focus session failed", "err", err)
+		}
+	}
 	daySvc := &dayinfo.Service{WL: wl, Rem: rem}
 	lemSvc := &lembur.Service{WL: wl, Send: wl.Send, SendDoc: wl.SendDoc}
 	wl.ExtraPending = lemSvc.PendingText
@@ -260,6 +278,8 @@ func serve() error {
 			return r, true
 		case "lembur":
 			return lemSvc.Command(ctx, args), true
+		case "tunas", "siram":
+			return petSvc.Command(ctx, cmd, args), true
 		case "fokus":
 			return bot.Reply{Text: focusSvc.Command(ctx, args)}, true
 		case "dnd":
@@ -334,6 +354,9 @@ func serve() error {
 			}
 			return cardReply(c)
 		}
+		if r, ok := petSvc.Callback(ctx, data); ok {
+			return r
+		}
 		if r, ok := lemSvc.Callback(ctx, data); ok {
 			return r
 		}
@@ -350,7 +373,7 @@ func serve() error {
 			Calendar: calendarAPI{wl},
 			Notify:   func(ctx context.Context, text string) error { return tgBot.NotifyOwner(ctx, text) },
 			Command: func(ctx context.Context, cmd, args string) (string, bool) {
-				return laptopCommand(ctx, cmd, args, cmds, statusSvc, appsSvc, domainSvc, wl, lemSvc, quietSvc, cfg.Location)
+				return laptopCommand(ctx, cmd, args, cmds, statusSvc, appsSvc, domainSvc, wl, lemSvc, quietSvc, petSvc, cfg.Location)
 			},
 			// the bubble uses the same pipeline as Telegram (intent, fixed
 			// queries, confirmation), plus "cari ..." for web search
@@ -378,6 +401,7 @@ func serve() error {
 			Confirm:  asst.Confirm,
 			Worklog:  worklogAPI{svc: wl, rem: rem},
 			Overtime: overtimeAPI{lemSvc},
+			Pet:      petAPI{petSvc},
 			Day:      func(ctx context.Context) (any, error) { return daySvc.Day(ctx) },
 			Ambient: func(ctx context.Context) (*time.Time, string, error) {
 				u, err := quietSvc.Until(ctx)
@@ -801,7 +825,7 @@ func (c calendarAPI) Delete(ctx context.Context, id int64) error {
 
 // laptopCommand runs a slash command from the laptop's bubble and returns its text.
 func laptopCommand(ctx context.Context, cmd, args string, cmds *bot.Commands, st *status.Service, ap *apps.Service,
-	dom *domaincmd.Service, wl *worklog.Service, lem *lembur.Service, qt *quiet.Service, loc *time.Location) (string, bool) {
+	dom *domaincmd.Service, wl *worklog.Service, lem *lembur.Service, qt *quiet.Service, ps *pet.Service, loc *time.Location) (string, bool) {
 	const maxText = 3500
 	var text string
 	switch cmd {
@@ -830,6 +854,8 @@ func laptopCommand(ctx context.Context, cmd, args string, cmds *bot.Commands, st
 		text = lem.Command(ctx, args).Text
 	case "jamkerja":
 		text = wl.JamKerja(ctx, args)
+	case "tunas":
+		text = ps.Command(ctx, "tunas", args).Text
 	case "dnd":
 		text = qt.DND(ctx, args)
 	case "cerewet":
@@ -920,3 +946,16 @@ func (o overtimeAPI) Delete(ctx context.Context, id int64) error {
 }
 
 func (o overtimeAPI) State(ctx context.Context) (any, error) { return o.svc.AgentState(ctx) }
+
+// petAPI adapts the watering game to the laptop endpoints (PRD Fase 12f).
+type petAPI struct{ svc *pet.Service }
+
+func (p petAPI) State(ctx context.Context) (any, error) { return p.svc.State(ctx) }
+
+func (p petAPI) Water(ctx context.Context, clientID string) (any, error) {
+	res, err := p.svc.Water(ctx, clientID)
+	if errors.Is(err, pet.ErrGameOff) {
+		return nil, api.ErrPetOff
+	}
+	return res, err
+}

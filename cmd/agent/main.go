@@ -286,6 +286,19 @@ func run(cfgPath string, debug, background bool) error {
 		}
 	}
 	ov.FocusProgress = a.FocusProgress
+	a.SetPetLines(modeLines(log, "haus"))
+	a.OnPet = ov.SetPet
+	a.OnWater = ov.WaterAnim
+	a.OnPetLevelUp = func(text string) { ov.Cheer(text, 10*time.Second) }
+	ov.WaterFn = func() {
+		go func() {
+			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			if err := a.Water(wctx); err != nil {
+				ov.Say(err.Error(), 6*time.Second)
+			}
+		}()
+	}
 	a.SetGreetingLines(modeLines(log, "sapa"))
 	ov.SetClickLines(modeLines(log, "klik")["klik"])
 	a.OnOpenChat = ov.OpenChat
@@ -361,6 +374,12 @@ func (h *host) Calendar() overlay.CalendarSource { return calSource{h.cal, h.a} 
 func (h *host) Command(ctx context.Context, cmd, args string) (agent.CommandResult, error) {
 	if cmd == "fokus" {
 		return h.focusCommand(ctx, args)
+	}
+	if cmd == "siram" {
+		if err := h.a.Water(ctx); err != nil {
+			return agent.CommandResult{Kind: "text", Text: err.Error()}, nil
+		}
+		return agent.CommandResult{Kind: "text", Text: "Disiram! Daun Tunas segar lagi."}, nil
 	}
 	if cmd == "lembur" && !overtime.IsView(args) { // writes keep working offline: queue first, send after
 		res, err := h.a.WriteOvertime(ctx, args)

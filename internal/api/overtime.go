@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
 	"time"
 )
 
@@ -142,4 +143,41 @@ func (s *Server) postFocus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// Pet serves the watering game to the laptop (Fase 12f).
+type Pet interface {
+	// State is the "pet" part of GET /v1/agent/state.
+	State(ctx context.Context) (any, error)
+	// Water waters Tunas (a resend with the same client id is a no-op). A game
+	// that is off is ErrPetOff.
+	Water(ctx context.Context, clientID string) (any, error)
+}
+
+// ErrPetOff means the watering game is switched off (409).
+var ErrPetOff = errors.New("pet game off")
+
+var reClientUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+func (s *Server) postPetWater(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ClientID string `json:"client_id"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if !reClientUUID.MatchString(req.ClientID) {
+		writeError(w, http.StatusBadRequest, "client_id harus UUID")
+		return
+	}
+	res, err := s.pet.Water(r.Context(), req.ClientID)
+	switch {
+	case errors.Is(err, ErrPetOff):
+		writeError(w, http.StatusConflict, "permainan mati")
+	case err != nil:
+		s.log.Error("pet water failed", "err", err)
+		writeError(w, http.StatusInternalServerError, errInternal)
+	default:
+		writeJSON(w, http.StatusOK, res)
+	}
 }

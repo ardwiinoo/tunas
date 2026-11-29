@@ -202,3 +202,34 @@ func TestTotalsCountByDay(t *testing.T) {
 		t.Fatalf("today = %+v", tot)
 	}
 }
+
+func TestOnCompletedFiresOnceForAFullSession(t *testing.T) {
+	s, _, now := rig(t)
+	ctx := context.Background()
+	var got []int
+	s.OnCompleted = func(_ context.Context, minutes int) { got = append(got, minutes) }
+	id := NewID()
+	start := now.Add(-25 * time.Minute)
+	end := *now
+	full := Report{ClientID: id, StartedAt: start, Minutes: 25, EndedAt: &end, Completed: true}
+	for i := 0; i < 3; i++ { // the laptop resends until it hears back
+		if err := s.Apply(ctx, full); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != 1 || got[0] != 25 {
+		t.Fatalf("OnCompleted calls = %v", got)
+	}
+	// a cancelled session and a start report do not fire it
+	id2 := NewID()
+	e2 := start.Add(5 * time.Minute)
+	if err := s.Apply(ctx, Report{ClientID: id2, StartedAt: start, Minutes: 25}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Apply(ctx, Report{ClientID: id2, StartedAt: start, Minutes: 25, EndedAt: &e2}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("OnCompleted calls = %v", got)
+	}
+}

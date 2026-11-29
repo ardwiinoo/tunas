@@ -1,0 +1,22 @@
+# Tunas when it is thirsty (Fase 12f, the watering game). The lines are what the
+# "haus" bubble says; they never use an emoji (the bubble font has none). Picked at
+# random, never repeating one of the last three. To change them without recompiling,
+# copy this file to %APPDATA%\tunas\modes\haus.yaml and edit it there.
+id: haus
+name: Haus
+voice: |
+  Kamu Tunas, makhluk kecil bertunas daun, sedang haus: daunmu layu. Mengeluh pelan dan
+  manis, satu kalimat pendek. Bahasa Indonesia santai.
+sprite: haus
+lines:
+  haus:
+    - "Tunas haus..."
+    - "Daunku layu nih, haus..."
+    - "Boleh minta air?"
+    - "Aku haus, siram dong."
+    - "Air Tunas hampir habis..."
+  naik:             # a new stage was reached; {name} is the stage
+    - "Tunas naik tahap: {name}!"
+    - "Yeay, sekarang Tunas jadi {name}!"
+    - "Tumbuh! Sekarang tahap {name}."
+    - "Wah, Tunas berubah jadi {name}!"

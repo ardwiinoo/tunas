@@ -133,6 +133,8 @@ type Presenter struct {
 	wlCount     int               // entries in the worklog being saved
 	wlFocused   bool              // WorklogAsk: clicked or Alt+Space, the keys work
 	wlGreet     string            // WorklogAsk: a greeting shown above the question
+	Stage       int               // the growth stage 1..6 (0 = the plain look); set by the agent
+	waterAt     time.Time         // when the watering animation started
 	clickLines  []string          // sentences a click can bring up
 	clickPicker *agent.LinePicker // no repeat of the last three (made on the first click)
 	lastReact   time.Time         // the last reaction to a click
@@ -818,12 +820,16 @@ type Look struct {
 	Talk  float64    // Bicara: characters typed so far (fractional): the mouth follows it
 	Nod   float64    // Bicara: the body's nod at the end of a sentence, 0..1
 	Env   float64    // Bicara: 1 while talking, fading to 0 as the mouth closes
+	Water float64    // the watering animation progress in (0,1), 0 = none
 }
 
 // Look returns the character's pose for now.
 func (p *Presenter) Look(now time.Time) Look {
 	if d := now.Sub(p.hopAt); !p.hopAt.IsZero() && !p.NoAnimations && d >= 0 && d < HopFor {
 		return Look{Form: forms.Senang, T: 10, Hop: float64(d) / float64(HopFor)}
+	}
+	if l, ok := p.waterLook(now); ok {
+		return l
 	}
 	switch p.State {
 	case WorklogAsk, WorklogInput:
