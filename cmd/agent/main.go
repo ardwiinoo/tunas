@@ -276,6 +276,8 @@ func run(cfgPath string, debug, background bool) error {
 	ov.OnTegur = a.TegurAnswer
 	a.OnAsk = ov.Ask
 	a.OnSay = ov.Say
+	a.Power = agent.SystemPower() // the low-battery warning (Fase 12e); local only
+	a.SetBatteryLines(modeLines(log, "baterai"))
 	focusLines := modeLines(log, "fokus")["selesai"]
 	var focusPicker agent.LinePicker
 	a.OnFocusEnd = func(e agent.FocusEnd) {

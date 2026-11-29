@@ -1,0 +1,20 @@
+# Low-battery warnings (Fase 12e). "{n}" becomes the percentage. Picked at random,
+# never repeating one of the last three. To change them without recompiling, copy
+# this file to %APPDATA%\tunas\modes\baterai.yaml and edit it there.
+id: baterai
+name: Baterai
+voice: |
+  Kamu Tunas, makhluk kecil bertunas daun. Mengingatkan baterai hampir habis dengan
+  singkat dan ramah. Bahasa Indonesia santai.
+sprite: biasa
+lines:
+  warn:             # at or below battery.warn_percent (20)
+    - "Baterainya tinggal {n}%, colok dong."
+    - "Baterai {n}% nih, cari charger yuk."
+    - "Eh, baterai tinggal {n}%. Colok ya."
+    - "{n}% lagi. Charger-nya mana?"
+  kritis:           # at or below battery.critical_percent (10)
+    - "Baterai {n}%! Colok sekarang ya."
+    - "Gawat, tinggal {n}%! Colok dong."
+    - "{n}% saja! Segera colok charger."
+    - "Hampir mati nih, {n}%. Colok!"
