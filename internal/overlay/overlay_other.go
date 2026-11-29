@@ -29,6 +29,7 @@ type Overlay struct {
 	OnChoice      func(kind, id string)
 	FocusProgress func(now time.Time) (float64, bool)
 	WaterFn       func()
+	Eco           func() bool
 	OnQuit        func()
 	LogPath       string
 }

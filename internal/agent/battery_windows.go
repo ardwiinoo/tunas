@@ -30,5 +30,7 @@ func (winPower) PowerStatus() (PowerStatus, error) {
 	if r, _, err := procGetSystemPowerStatus.Call(uintptr(unsafe.Pointer(&s))); r == 0 {
 		return PowerStatus{}, errors.New("GetSystemPowerStatus: " + err.Error())
 	}
-	return interpretPower(s.ACLineStatus, s.BatteryFlag, s.BatteryLifePercent), nil
+	st := interpretPower(s.ACLineStatus, s.BatteryFlag, s.BatteryLifePercent)
+	st.BatterySaver = s.SystemStatusFlag&1 != 0
+	return st, nil
 }

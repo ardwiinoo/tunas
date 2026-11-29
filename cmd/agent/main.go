@@ -286,6 +286,7 @@ func run(cfgPath string, debug, background bool) error {
 		}
 	}
 	ov.FocusProgress = a.FocusProgress
+	ov.Eco = a.EcoMode
 	a.SetPetLines(modeLines(log, "haus"))
 	a.OnPet = ov.SetPet
 	a.OnWater = ov.WaterAnim

@@ -133,24 +133,23 @@ func (o *Overlay) reactToClick(now time.Time) {
 	o.sync(now)
 }
 
-// idleFrameInterval is how often the lone idle character is redrawn (a slow
-// sway does not need the 15 fps of a bubble being typed out).
-const idleFrameInterval = 150 * time.Millisecond
-
-// idleFrameSkipped reports whether this frame can be skipped: only the idle
-// character is up, nothing is moving because of a click or a form change.
+// idleFrameSkipped reports whether this frame can be skipped (see
+// Presenter.IdleFrameSkipped); it notes the time of a frame that is drawn.
 func (o *Overlay) idleFrameSkipped(now time.Time) bool {
-	if o.p.State != Idle || o.cal != nil || o.p.NoAnimations {
-		return false
-	}
-	if now.Sub(o.p.hopAt) < 2*HopFor || now.Sub(o.motionAt) < 1500*time.Millisecond || now.Sub(o.p.lastReact) < 1500*time.Millisecond {
-		return false
-	}
-	if now.Sub(o.lastIdleDraw) < idleFrameInterval {
+	if o.p.IdleFrameSkipped(now, o.motionAt, o.formStart, o.lastIdleDraw, o.cal != nil, o.eco) {
 		return true
 	}
 	o.lastIdleDraw = now
 	return false
+}
+
+// updateEco reads the eco state now and then (not on every tick).
+func (o *Overlay) updateEco(now time.Time) {
+	if o.Eco == nil || now.Sub(o.ecoChecked) < ecoCheckEvery {
+		return
+	}
+	o.ecoChecked = now
+	o.eco = o.Eco()
 }
 
 // focusRunning reports whether a focus session is going (the agent says so).

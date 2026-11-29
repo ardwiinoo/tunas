@@ -111,6 +111,12 @@ type AgentForms struct {
 	ReminderDisplaySeconds int `yaml:"reminder_display_seconds"`
 	TegurDisplaySeconds    int `yaml:"tegur_display_seconds"` // unused since the nudge asks a question; kept so old files load
 
+	// Fase 14a: the drowsy face (ngantuk) and the coffee break (ngopi).
+	NgantukAfterIdleMinutes int `yaml:"ngantuk_after_idle_minutes"` // idle before ngantuk (before tidur)
+	NightFromHour           int `yaml:"night_from_hour"`            // local hour the night starts
+	NightToHour             int `yaml:"night_to_hour"`              // local hour the night ends
+	NgopiMinutes            int `yaml:"ngopi_minutes"`              // the break after a finished focus session
+
 	// The distraction nudge (Fase 8c). 0 for after/cooldown = use the old
 	// tegur_after_minutes / tegur_cooldown_minutes (an alias).
 	DistractAfterMinutes    int `yaml:"distract_after_minutes"`
@@ -155,6 +161,11 @@ func DefaultAgent() *Agent {
 			TegurDisplaySeconds:    10,
 			DistractSnoozeMinutes:  90,
 			DistractMaxPerDay:      4,
+
+			NgantukAfterIdleMinutes: 5,
+			NightFromHour:           22,
+			NightToHour:             5,
+			NgopiMinutes:            5,
 		},
 		Overlay:    AgentOverlay{Enabled: true, Corner: "bottom-right", MarginX: 24, MarginY: 24},
 		Loading:    AgentLoading{SlowAfterSeconds: 3, VerySlowAfterSeconds: 8},
@@ -235,6 +246,13 @@ func (c *Agent) Validate() error {
 		}
 	}
 	pos("forms.distract_snooze_minutes", c.Forms.DistractSnoozeMinutes)
+	pos("forms.ngantuk_after_idle_minutes", c.Forms.NgantukAfterIdleMinutes)
+	pos("forms.ngopi_minutes", c.Forms.NgopiMinutes)
+	for name, v := range map[string]int{"forms.night_from_hour": c.Forms.NightFromHour, "forms.night_to_hour": c.Forms.NightToHour} {
+		if v < 0 || v > 23 {
+			errs = append(errs, fmt.Errorf("%s must be 0..23", name))
+		}
+	}
 	pos("forms.distract_max_per_day", c.Forms.DistractMaxPerDay)
 	if c.Forms.TegurCooldownMinutes < 0 {
 		errs = append(errs, errors.New("forms.tegur_cooldown_minutes must be >= 0"))

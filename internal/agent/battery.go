@@ -17,6 +17,9 @@ type PowerStatus struct {
 	OnAC       bool // the charger is plugged in
 	Charging   bool
 	Percent    int // 0..100, -1 when unknown
+	// BatterySaver: Windows battery saver is on ("save resources where
+	// possible"); the character then rests its animations (Fase 14a).
+	BatterySaver bool
 }
 
 // PowerSource reads the power state (GetSystemPowerStatus on Windows; faked in tests).
@@ -114,6 +117,7 @@ func (a *Agent) stepBattery(ctx context.Context, now time.Time, idle bool) {
 	b.warned, b.lastAt = true, now
 	if level <= a.Cfg.Battery.CriticalPercent {
 		b.critical = true
+		a.startle()
 	}
 	text := a.batteryText(level, st.Percent)
 	b.mu.Unlock()

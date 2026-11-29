@@ -199,6 +199,21 @@ func (a *Agent) notifState() NotifState {
 	return st
 }
 
+// EcoMode says that the character should rest its animations: a full screen
+// or presentation, a locked screen or screen saver, or Windows battery saver
+// (Fase 14a). It reads local state only.
+func (a *Agent) EcoMode() bool {
+	if st := a.notifState(); st.Blocks() || st == NotifNotPresent {
+		return true
+	}
+	if a.Power != nil {
+		if ps, err := a.Power.PowerStatus(); err == nil && ps.BatterySaver {
+			return true
+		}
+	}
+	return false
+}
+
 // DNDReason says why bubbles must wait right now ("" = they need not): the
 // owner's do-not-disturb ("manual"), a full screen or presentation ("windows"),
 // a locked screen or screen saver ("away") or an app on the list ("app").

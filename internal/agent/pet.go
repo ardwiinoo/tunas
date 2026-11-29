@@ -82,7 +82,11 @@ func (a *Agent) setPet(s *PetState) {
 	p.st, p.known = st, true
 	on := st.On
 	stage := st.Stage
+	streak := st.Streak
 	p.mu.Unlock()
+	if on {
+		a.noteStreak(streak)
+	}
 	if a.OnPet != nil {
 		a.OnPet(on, stage)
 	}
@@ -333,6 +337,7 @@ func (a *Agent) petLevelUp(payload []byte) {
 	if !on {
 		return
 	}
+	a.cheer()
 	if a.OnPet != nil {
 		a.OnPet(true, e.Stage)
 	}
