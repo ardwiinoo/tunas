@@ -279,6 +279,7 @@ func (a *Agent) stepGreetings(ctx context.Context, now time.Time, idle bool) {
 	if say != "" && a.OnSay != nil {
 		a.Log.Info("morning greeting")
 		a.OnSay(PlainText(say), MorningShowFor)
+		a.morningJoke(now)
 	}
 	if ask != nil && a.OnAsk != nil {
 		a.Log.Info("end of day greeting")

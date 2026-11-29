@@ -62,6 +62,7 @@ const helpText = `Halo, aku Tunas 🌱
 /jamkerja [08:00-17:00] — jam kerja (dipakai penutup worklog dan fitur lain)
 /dnd [30m|1j|besok|off] — jangan ganggu (karakter diam); /cerewet [rendah|sedang|tinggi] — batas bubble per hari
 /tunas [game on|off] — Tunas tumbuh (permainan siram); /siram — siram Tunas
+/jokes [mati|teks|gambar|campur|tes] — candaan harian di sapaan pagi dan klik karakter; /jokes tes kirim satu contoh
 /fokus [menit] — timer fokus (bawaan 25, 5 sampai 120 menit); /fokus batal
 /domain [hari|minggu] — waktu per situs (hanya nama domain); /domain <situs> <kategori>|blok|hapus
 /proyek [hari|minggu|bulan] — waktu per proyek coding; /proyek alias|blok|hapus <nama>

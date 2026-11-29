@@ -35,6 +35,7 @@ type Server struct {
 	day      func(ctx context.Context) (any, error)                                // GET /v1/agent/day (optional)
 	focus    func(ctx context.Context, r FocusReport) error                        // POST /v1/agent/focus (optional)
 	pet      Pet
+	jokes    Jokes
 	notify   func(ctx context.Context, text string) error // security warnings to the owner (optional)
 	watch    authWatch
 
@@ -75,6 +76,8 @@ type Options struct {
 	Focus func(ctx context.Context, r FocusReport) error
 	// Pet serves the watering game (Fase 12f). Optional.
 	Pet Pet
+	// Jokes serves the daily joke (Fase 14b). Optional.
+	Jokes Jokes
 }
 
 // New builds the HTTP handler.
@@ -87,7 +90,7 @@ func New(log *slog.Logger, o Options) *Server {
 	}
 	s := &Server{log: log, db: o.DB, now: o.Now, mux: http.NewServeMux(),
 		rl: newRateLimiter(o.RatePerMinute, o.RateBurst, o.Now), chat: o.Chat, confirm: o.Confirm, worklog: o.Worklog, summary: o.StatusSummary,
-		calendar: o.Calendar, command: o.Command, notify: o.Notify, overtime: o.Overtime, ambient: o.Ambient, day: o.Day, focus: o.Focus, pet: o.Pet}
+		calendar: o.Calendar, command: o.Command, notify: o.Notify, overtime: o.Overtime, ambient: o.Ambient, day: o.Day, focus: o.Focus, pet: o.Pet, jokes: o.Jokes}
 	s.mux.HandleFunc("GET /healthz", s.healthz)
 	s.routes()
 	return s

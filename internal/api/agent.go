@@ -61,6 +61,9 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	if s.day != nil {
 		mux.Handle("GET /v1/agent/day", s.auth(s.getDay))
 	}
+	if s.jokes != nil {
+		mux.Handle("GET /v1/agent/joke", s.auth(s.getJoke))
+	}
 	if s.summary != nil {
 		mux.Handle("GET /v1/agent/status/summary", s.auth(s.getStatusSummary))
 	}
@@ -293,9 +296,13 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	jokesMode := ""
+	if s.jokes != nil {
+		jokesMode = s.jokes.Mode(r.Context())
+	}
 	out := map[string]any{"form_override": override, "now": s.now(), "categories_etag": etag,
 		"project_blocklist": blocklist, "domain_blocklist": domBlock, "tegur_enabled": tegurOn, "overtime": ot,
-		"dnd_until": dndUntil, "ambient_level": ambientLevel, "pet": petState}
+		"dnd_until": dndUntil, "ambient_level": ambientLevel, "pet": petState, "jokes_mode": jokesMode}
 	if r.URL.Query().Get("categories_etag") != etag { // the agent already has these mappings otherwise
 		out["app_categories"] = cats
 		out["domain_categories"] = domCats

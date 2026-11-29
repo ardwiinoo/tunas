@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -52,6 +53,9 @@ type Reply struct {
 	// HTML: Text uses Telegram's HTML subset (<b>, <pre>) and its own text is already
 	// escaped by the caller.
 	HTML bool
+	// Photo, when set, is sent with sendPhoto from these bytes (a JPEG or PNG; never a
+	// third-party address) and Text becomes its caption. Nothing is kept afterwards.
+	Photo []byte
 }
 
 // keyboard builds the inline keyboard of r (nil when it has none).
@@ -170,7 +174,7 @@ func (t *Telegram) handle(ctx context.Context, b *tg.Bot, u *models.Update) {
 		reply = Reply{Text: t.cmds.Handle(ctx, text)}
 	}
 	stopTyping()
-	if reply.Text == "" {
+	if reply.Text == "" && len(reply.Photo) == 0 {
 		return
 	}
 	if err := t.SendReply(ctx, chatID, reply); err != nil {
@@ -231,6 +235,9 @@ func (t *Telegram) SendReply(ctx context.Context, chatID int64, r Reply) error {
 
 // SendReplyID sends a message and returns its id (to edit it later).
 func (t *Telegram) SendReplyID(ctx context.Context, chatID int64, r Reply) (int, error) {
+	if len(r.Photo) > 0 {
+		return t.sendPhoto(ctx, chatID, r)
+	}
 	p := &tg.SendMessageParams{ChatID: chatID, Text: r.Text}
 	if r.HTML {
 		p.ParseMode = models.ParseModeHTML
@@ -239,6 +246,23 @@ func (t *Telegram) SendReplyID(ctx context.Context, chatID int64, r Reply) (int,
 		p.ReplyMarkup = kb
 	}
 	m, err := t.bot.SendMessage(ctx, p)
+	if err != nil {
+		return 0, errors.New(t.Redact(err))
+	}
+	return m.ID, nil
+}
+
+// sendPhoto uploads the bytes of r.Photo (the file name only tells the type).
+func (t *Telegram) sendPhoto(ctx context.Context, chatID int64, r Reply) (int, error) {
+	name := "candaan.jpg"
+	if bytes.HasPrefix(r.Photo, []byte{0x89, 'P', 'N', 'G'}) {
+		name = "candaan.png"
+	}
+	p := &tg.SendPhotoParams{ChatID: chatID, Photo: &models.InputFileUpload{Filename: name, Data: bytes.NewReader(r.Photo)}, Caption: r.Text}
+	if kb := r.keyboard(); kb != nil {
+		p.ReplyMarkup = kb
+	}
+	m, err := t.bot.SendPhoto(ctx, p)
 	if err != nil {
 		return 0, errors.New(t.Redact(err))
 	}

@@ -33,6 +33,7 @@ type Agent struct {
 	TLS                   AgentTLS            `yaml:"tls"`
 	Ambient               AgentAmbient        `yaml:"ambient"`
 	Battery               AgentBattery        `yaml:"battery"`
+	Jokes                 AgentJokes          `yaml:"jokes"`
 }
 
 // AgentAmbient limits the bubbles nobody asked for (Fase 12a): a daily budget,
@@ -49,6 +50,24 @@ type AgentAmbient struct {
 	DNDApps []string `yaml:"dnd_apps"`
 	// ReminderHoldMinutes is how long a due reminder waits during do-not-disturb.
 	ReminderHoldMinutes int `yaml:"reminder_hold_minutes"`
+}
+
+// AgentJokes is the daily joke on the laptop (Fase 14b). The mode (jokes.mode) comes
+// from the server; nothing of a joke is stored here.
+type AgentJokes struct {
+	MaxPerDay  int `yaml:"max_per_day"`  // jokes shown per day (the count is in memory only)
+	ClickOneIn int `yaml:"click_one_in"` // a click on the character brings a joke 1 time in this many
+}
+
+func (j AgentJokes) validate() []error {
+	var errs []error
+	if j.MaxPerDay < 1 || j.MaxPerDay > 50 {
+		errs = append(errs, errors.New("jokes.max_per_day must be 1..50"))
+	}
+	if j.ClickOneIn < 1 || j.ClickOneIn > 100 {
+		errs = append(errs, errors.New("jokes.click_one_in must be 1..100"))
+	}
+	return errs
 }
 
 // AgentBattery is the low-battery warning (Fase 12e). It only reads this laptop's
@@ -174,6 +193,7 @@ func DefaultAgent() *Agent {
 		Speech:     AgentSpeech{MsPerChar: 40, MinSeconds: 2, MaxSeconds: 8},
 		Projects:   AgentProjects{Editors: projects.DefaultEditors()},
 		Battery:    AgentBattery{Enabled: true, WarnPercent: 20, CriticalPercent: 10, GapMinutes: 30},
+		Jokes:      AgentJokes{MaxPerDay: 8, ClickOneIn: 4},
 		Ambient: AgentAmbient{QuietStart: "22:00", QuietEnd: "06:00", BudgetLow: 3, BudgetMid: 8, BudgetHigh: 15,
 			DNDApps:             []string{"Zoom.exe", "Teams.exe", "ms-teams.exe", "Webex.exe", "CiscoCollabHost.exe", "obs64.exe", "obs32.exe", "POWERPNT.EXE:slideshow"},
 			ReminderHoldMinutes: 30},
@@ -281,6 +301,7 @@ func (c *Agent) Validate() error {
 	}
 	errs = append(errs, c.Ambient.validate()...)
 	errs = append(errs, c.Battery.validate()...)
+	errs = append(errs, c.Jokes.validate()...)
 	return errors.Join(errs...)
 }
 

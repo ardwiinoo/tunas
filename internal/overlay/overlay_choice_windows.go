@@ -130,6 +130,9 @@ func (o *Overlay) reactToClick(now time.Time) {
 	case ReactNone:
 		return
 	}
+	if o.OnClickJoke != nil { // one click in a few brings a joke (the agent decides)
+		o.OnClickJoke(now)
+	}
 	o.sync(now)
 }
 
@@ -218,4 +221,40 @@ func (o *Overlay) drainWater(now time.Time) {
 			return
 		}
 	}
+}
+
+// ShowImage shows the picture of a joke (JPEG or PNG bytes). Safe from any
+// goroutine; it is dropped when the character is busy or a picture is up.
+func (o *Overlay) ShowImage(data []byte) {
+	select {
+	case o.imgCh <- data:
+	default:
+	}
+}
+
+// drainJoke takes a waiting joke picture when the character is free for it.
+func (o *Overlay) drainJoke(now time.Time) {
+	for {
+		select {
+		case data := <-o.imgCh:
+			if o.canvas == nil {
+				o.place() // the picture is scaled for the screen it will be shown on
+			}
+			busy := o.charHidden || o.CharacterOff || o.cal != nil || o.p.State != Idle || o.p.Watering(now) || o.canvas == nil
+			o.jokeImg.Offer(data, o.scale, now, busy)
+		default:
+			return
+		}
+	}
+}
+
+// tickJokeImage closes the picture after 10 s or when Esc is pressed. The state
+// of the Esc key is read (GetAsyncKeyState) only while a picture is up; no key
+// is taken from anybody and nothing typed is looked at.
+func (o *Overlay) tickJokeImage(now time.Time) {
+	if !o.jokeImg.Active() {
+		return
+	}
+	esc, _, _ := pGetAsyncKeyState.Call(vkEscape)
+	o.jokeImg.Tick(now, esc&0x8000 != 0)
 }
