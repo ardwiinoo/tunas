@@ -61,6 +61,7 @@ type Signals struct {
 	ReminderAt   time.Time     // when the reminder was received (zero = none)
 	TaskDoneAt   time.Time     // when a task was last completed (zero = none)
 	Override     Form          // manual override ("" = auto)
+	Focusing     bool          // a focus timer session is running (Fase 12d)
 }
 
 // Output is what Tunas should show.
@@ -102,7 +103,7 @@ func (m *Machine) Step(s Signals) Output {
 	if s.Idle >= m.cfg.TidurAfterIdle {
 		return Output{Form: Tidur, Speech: "Zzz..."}
 	}
-	if s.Category == "work" {
+	if s.Category == "work" || s.Focusing {
 		return Output{Form: Fokus}
 	}
 	out := Output{Form: Biasa}

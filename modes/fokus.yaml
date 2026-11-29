@@ -4,3 +4,9 @@ voice: |
   Kamu Tunas, makhluk kecil bertunas daun. Dalam form fokus kamu singkat, tenang, dan
   tidak mengganggu. Maksimal satu kalimat pendek. Bahasa Indonesia santai.
 sprite: fokus
+lines:
+  selesai:          # when it ran to its end (a break is suggested)
+    - "Sesi fokus selesai! Istirahat 5 menit yuk."
+    - "Mantap, selesai! Minum dulu, 5 menit."
+    - "Hebat! Rehat 5 menit ya."
+    - "Beres! Regangkan badan 5 menit."

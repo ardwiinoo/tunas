@@ -14,6 +14,7 @@ import (
 	"github.com/ardwiinoo/tunas/internal/activity"
 	"github.com/ardwiinoo/tunas/internal/agentstatus"
 	"github.com/ardwiinoo/tunas/internal/domaincmd"
+	"github.com/ardwiinoo/tunas/internal/focus"
 	"github.com/ardwiinoo/tunas/internal/projreport"
 	"github.com/ardwiinoo/tunas/internal/reminders"
 	"github.com/ardwiinoo/tunas/internal/search"
@@ -60,6 +61,7 @@ const helpText = `Halo, aku Tunas 🌱
 /lembur 19:00-22:30 [catatan] — catat lembur; /lembur (rekap bulan ini), mulai, selesai, batal
 /jamkerja [08:00-17:00] — jam kerja (dipakai penutup worklog dan fitur lain)
 /dnd [30m|1j|besok|off] — jangan ganggu (karakter diam); /cerewet [rendah|sedang|tinggi] — batas bubble per hari
+/fokus [menit] — timer fokus (bawaan 25, 5 sampai 120 menit); /fokus batal
 /domain [hari|minggu] — waktu per situs (hanya nama domain); /domain <situs> <kategori>|blok|hapus
 /proyek [hari|minggu|bulan] — waktu per proyek coding; /proyek alias|blok|hapus <nama>
 /laporan [on|off|jam HH:MM|sekarang] — laporan akhir hari
@@ -405,6 +407,13 @@ func (c *Commands) today(ctx context.Context) (string, error) {
 	}
 	if sec := domaincmd.Section(ds, 5); sec != "" {
 		out += "\n\n" + sec
+	}
+	ft, err := c.DB.FocusTotalsBetween(ctx, from, to)
+	if err != nil {
+		return "", err
+	}
+	if line := focus.Line(ft); line != "" {
+		out += "\n\n" + line
 	}
 	return out, nil
 }

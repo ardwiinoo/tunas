@@ -124,6 +124,20 @@ func TestCommandsFlow(t *testing.T) {
 	if !strings.Contains(got, "1. Code.exe — 2 m") || strings.Contains(got, "Old.exe") {
 		t.Fatalf("/today = %q", got)
 	}
+	if strings.Contains(got, "Timer fokus") {
+		t.Fatalf("a day without sessions got a focus line: %q", got)
+	}
+	start := time.Date(2026, 11, 23, 9, 0, 0, 0, loc)
+	end := start.Add(25 * time.Minute)
+	if _, _, err := db.StartFocus(ctx, "6f0f2f3e-0000-4000-8000-000000000001", start, 25); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.EndFocus(ctx, "6f0f2f3e-0000-4000-8000-000000000001", end, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := expect("/today", "🎯 Timer fokus: 1 sesi selesai, 25 menit"); strings.Contains(got, "dibatalkan") {
+		t.Fatalf("/today = %q", got)
+	}
 }
 
 func TestStatusAndSettings(t *testing.T) {

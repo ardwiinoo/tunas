@@ -52,6 +52,9 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/agent/categories/seed", s.auth(s.postSeedCategories))
 	mux.Handle("POST /v1/agent/projects", s.auth(s.postProjects))
 	mux.Handle("POST /v1/agent/domains", s.auth(s.postDomains))
+	if s.focus != nil {
+		mux.Handle("POST /v1/agent/focus", s.auth(s.postFocus))
+	}
 	if s.day != nil {
 		mux.Handle("GET /v1/agent/day", s.auth(s.getDay))
 	}

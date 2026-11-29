@@ -3,8 +3,11 @@
 package overlay
 
 import (
+	"context"
 	"math/rand/v2"
 	"time"
+
+	"github.com/ardwiinoo/tunas/internal/agent"
 )
 
 // choiceTTL is how long a question waits for a free bubble before it is dropped.
@@ -76,12 +79,13 @@ func (o *Overlay) drainChat(now time.Time) {
 type sayMsg struct {
 	text string
 	d    time.Duration
+	hop  bool // with a small jump (a cheer)
 }
 
 // Say shows a short text bubble for d. Safe from any goroutine.
 func (o *Overlay) Say(text string, d time.Duration) {
 	select {
-	case o.sayCh <- sayMsg{text, d}:
+	case o.sayCh <- sayMsg{text: text, d: d}:
 	default:
 	}
 }
@@ -94,6 +98,9 @@ func (o *Overlay) drainSay(now time.Time) {
 				continue
 			}
 			o.p.Say(m.text, m.d, now)
+			if m.hop && !o.p.NoAnimations {
+				o.p.hopAt = now
+			}
 		default:
 			return
 		}
@@ -106,7 +113,7 @@ func (o *Overlay) SetClickLines(lines []string) { o.p.SetClickLines(lines) }
 // idleCharacter reports whether the character stays on screen with nothing to say
 // ("Karakter selalu tampil"), so that it can be clicked.
 func (o *Overlay) idleCharacter() bool {
-	return o.tray.State.CharacterAlways && !o.charHidden && !o.CharacterOff
+	return (o.tray.State.CharacterAlways || o.focusRunning()) && !o.charHidden && !o.CharacterOff
 }
 
 // clickHit says what a mouse message at lp (client pixels) landed on.
@@ -144,4 +151,39 @@ func (o *Overlay) idleFrameSkipped(now time.Time) bool {
 	}
 	o.lastIdleDraw = now
 	return false
+}
+
+// focusRunning reports whether a focus session is going (the agent says so).
+func (o *Overlay) focusRunning() bool {
+	if o.FocusProgress == nil {
+		return false
+	}
+	_, ok := o.FocusProgress(time.Now())
+	return ok
+}
+
+// Cheer shows a short text and a small hop (a focus session finished).
+// Safe from any goroutine.
+func (o *Overlay) Cheer(text string, d time.Duration) {
+	select {
+	case o.sayCh <- sayMsg{text, d, true}:
+	default:
+	}
+}
+
+// runSlash runs a slash command from a menu item the way the bubble does.
+func (o *Overlay) runSlash(cmd, args string) {
+	if o.tray.Host == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(o.ctx, 15*time.Second)
+		defer cancel()
+		r, err := o.tray.Host.Command(ctx, cmd, args)
+		if err != nil {
+			o.log.Info("menu command failed", "cmd", cmd, "err", err)
+			return
+		}
+		o.Say(agent.PlainText(r.Text), 6*time.Second)
+	}()
 }

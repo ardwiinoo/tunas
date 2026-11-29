@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ardwiinoo/tunas/internal/activity"
+	"github.com/ardwiinoo/tunas/internal/focus"
 	"github.com/ardwiinoo/tunas/internal/projects"
 	"github.com/ardwiinoo/tunas/internal/projreport"
 	"github.com/ardwiinoo/tunas/internal/reminders"
@@ -67,6 +68,7 @@ type Input struct {
 	Summary      activity.Summary
 	Projects     []store.ProjectTotal
 	WorklogTexts []string
+	Focus        store.FocusTotal // focus timer sessions of the day (Fase 12d)
 }
 
 // Report is the text and the suggestions behind its buttons.
@@ -126,6 +128,9 @@ func Build(in Input) Report {
 	if l := s.Longest; l != nil {
 		fmt.Fprintf(&b, "\nSesi fokus terpanjang: %s %s (%s–%s)", l.App, activity.FormatDuration(l.Duration()),
 			l.Start.In(in.Loc).Format("15:04"), l.End.In(in.Loc).Format("15:04"))
+	}
+	if line := focus.Line(in.Focus); line != "" {
+		b.WriteString("\n" + line)
 	}
 	if n := len(in.WorklogTexts); n == 0 {
 		b.WriteString("\n\nWorklog hari ini: belum ada catatan.")
@@ -195,7 +200,11 @@ func (s *Service) Gather(ctx context.Context, day time.Time) (Input, error) {
 	if err != nil {
 		return Input{}, err
 	}
-	in := Input{Day: day, Loc: s.Loc, Summary: activity.Summarize(bs), Projects: ps}
+	ft, err := s.DB.FocusTotalsBetween(ctx, from, to)
+	if err != nil {
+		return Input{}, err
+	}
+	in := Input{Day: day, Loc: s.Loc, Summary: activity.Summarize(bs), Projects: ps, Focus: ft}
 	for _, e := range es {
 		in.WorklogTexts = append(in.WorklogTexts, e.Text)
 	}

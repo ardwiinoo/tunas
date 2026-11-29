@@ -217,7 +217,9 @@ type Overlay struct {
 	choiceWait   []pendingChoice // questions the bubble was too busy for, retried until they expire
 	chatCh       chan string     // texts to open the chat box with
 	lastIdleDraw time.Time       // when the lone idle character was last drawn
-	sayCh        chan sayMsg     // short text bubbles (greetings)
+	// FocusProgress says how far a running focus session is (set by the agent); nil = no timer.
+	FocusProgress func(now time.Time) (float64, bool)
+	sayCh         chan sayMsg // short text bubbles (greetings)
 
 	// tray (UI thread)
 	paused     bool
@@ -781,6 +783,11 @@ func (o *Overlay) render(now time.Time) {
 	look := o.p.Look(now)
 	a := Anim{T: look.T, Motion: motion, Phase: look.Phase, Hop: look.Hop, Still: o.p.NoAnimations,
 		Talk: look.Talk, Nod: look.Nod, Env: look.Env}
+	if o.FocusProgress != nil {
+		if frac, ok := o.FocusProgress(now); ok {
+			a.Progress = frac
+		}
+	}
 	if look.Form == o.p.Form {
 		a.T = now.Sub(o.formStart).Seconds()
 	}

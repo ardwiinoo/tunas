@@ -3,6 +3,7 @@ package overlay
 import (
 	"context"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -51,6 +52,9 @@ type CalendarSource interface {
 // SlashCommand splits "/name args" (name lower-case letters only).
 func SlashCommand(s string) (name, args string, ok bool) {
 	s = strings.TrimSpace(s)
+	if w, rest, ok := focusPhrase(s); ok { // "fokus 25" works without the slash (Fase 12d)
+		return w, rest, true
+	}
 	if len(s) < 2 || s[0] != '/' {
 		return "", "", false
 	}
@@ -105,4 +109,17 @@ func siteName(raw string) string {
 		return ""
 	}
 	return strings.TrimPrefix(u.Hostname(), "www.")
+}
+
+var reFocusPhrase = regexp.MustCompile(`(?i)^fokus(?:\s+(batal|stop|\d{1,3}(?:\s*(?:menit|mnt|m))?))?$`)
+
+// focusPhrase recognises "fokus", "fokus 25", "fokus 25 menit" and "fokus
+// batal" typed without a slash. Anything longer ("fokus kerja dulu ya") is
+// an ordinary chat message.
+func focusPhrase(s string) (name, args string, ok bool) {
+	m := reFocusPhrase.FindStringSubmatch(strings.TrimSpace(s))
+	if m == nil {
+		return "", "", false
+	}
+	return "fokus", strings.ToLower(strings.TrimSpace(m[1])), true
 }
