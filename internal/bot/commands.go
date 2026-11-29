@@ -67,7 +67,7 @@ const helpText = `Halo, aku Tunas 🌱
 /laporan [on|off|jam HH:MM|sekarang] — laporan akhir hari
 /tegur [on|off] — teguran saat kelamaan di hiburan (aplikasi atau situs)
 /apps [hari|minggu] — aplikasi yang dipakai dan kategorinya (ketuk tombol untuk mengubah); /kategori <app> <kategori>
-/status — status agen, server, VPS, dan LLM (tombol: Segarkan/Agen/VPS/LLM/24 jam)
+/status [laptop|server|vps|llm|24j] — ringkasan sehat atau tidak (tombol: Segarkan/Laptop/Server/VPS/LLM/24 jam)
 /devices — perangkat terdaftar (IP disamarkan, kedaluwarsa token) dan tombol Cabut
 /settings — pengaturan (mis. kabar laptop offline/online)
 /ping — cek hidup
@@ -340,7 +340,7 @@ func (c *Commands) settings(ctx context.Context, args string) (string, error) {
 
 // thresholds shows or changes the resource-alert limits.
 func (c *Commands) thresholds(ctx context.Context, f []string) (string, error) {
-	const usage = "Pakai: /settings ambang server|ram|disk|llm <1-100>|reset"
+	const usage = "Pakai: /settings ambang server|ram|disk|llm <1-100> · backup <jam 1-720> · reset"
 	if len(f) == 0 {
 		t, err := status.LoadThresholds(ctx, c.DB)
 		if err != nil {
@@ -363,7 +363,11 @@ func (c *Commands) thresholds(ctx context.Context, f []string) (string, error) {
 	if reset {
 		return "✅ Ambang " + f[0] + " kembali ke bawaan.", nil
 	}
-	return fmt.Sprintf("✅ Ambang %s sekarang %.0f%%.", f[0], v), nil
+	unit := "%"
+	if f[0] == "backup" {
+		unit = " jam"
+	}
+	return fmt.Sprintf("✅ Ambang %s sekarang %.0f%s.", f[0], v, unit), nil
 }
 
 func onOff(on bool) string {

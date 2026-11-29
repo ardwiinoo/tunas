@@ -40,6 +40,17 @@ type Host struct {
 	SwapUsedMB int64           `json:"swap_used_mb"`
 	Disks      []HostDisk      `json:"disks"`
 	Containers []HostContainer `json:"containers"`
+	// Backup is the metadata of the database backup folder (nil in a file from an older script).
+	Backup *HostBackup `json:"backup,omitempty"`
+}
+
+// HostBackup describes the newest database backup files: only times, sizes and a
+// count (PRD Fase 13); never names or contents.
+type HostBackup struct {
+	LatestTS    int64 `json:"latest_ts"` // modification time of the newest file, 0 = none
+	LatestBytes int64 `json:"latest_bytes"`
+	PrevBytes   int64 `json:"prev_bytes"` // size of the one before it, 0 = none
+	Count       int   `json:"count"`
 }
 
 // HostDisk is one mount.
@@ -91,6 +102,9 @@ func ParseHost(r io.Reader, now time.Time) (Host, error) {
 	}
 	if h.TS <= 0 || h.CPUs < 0 || h.MemTotalMB < 0 || len(h.Containers) > 64 || len(h.Disks) > 16 {
 		return Host{}, fmt.Errorf("%w: implausible values", ErrHostBad)
+	}
+	if b := h.Backup; b != nil && (b.LatestTS < 0 || b.LatestBytes < 0 || b.PrevBytes < 0 || b.Count < 0 || b.Count > 100000) {
+		return Host{}, fmt.Errorf("%w: bad backup entry", ErrHostBad)
 	}
 	for _, d := range h.Disks {
 		if !reMount.MatchString(d.Mount) || d.UsedPct < 0 || d.UsedPct > 100 {

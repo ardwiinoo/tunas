@@ -142,9 +142,9 @@ func serve() error {
 		LLMCap: cfg.LLMDailyRequestCap, Version: version, Now: time.Now, Loc: cfg.Location,
 	}
 	if asst.Credits != nil {
-		statusSvc.Credits = func(ctx context.Context) string {
-			line, _ := asst.Credits.Line(ctx)
-			return line
+		statusSvc.Credits = func(ctx context.Context) (month, day, limit int, ok bool) {
+			u, lim, err := asst.Credits.State(ctx)
+			return u.MonthUsed, u.DayUsed, lim, err == nil
 		}
 	}
 	monitor.Res = statusSvc
@@ -692,7 +692,7 @@ func (w worklogAPI) Answer(ctx context.Context, promptID int64, action string) e
 
 // cardReply turns a status card into a Telegram reply.
 func cardReply(c status.Card) bot.Reply {
-	r := bot.Reply{Text: c.Text}
+	r := bot.Reply{Text: c.Text, HTML: c.HTML}
 	for _, row := range c.Rows {
 		var out []bot.Button
 		for _, b := range row {
@@ -704,13 +704,13 @@ func cardReply(c status.Card) bot.Reply {
 }
 
 var statusViews = map[string]string{"": status.ViewAll, "agen": status.ViewAgent, "agent": status.ViewAgent, "laptop": status.ViewAgent,
-	"vps": status.ViewVPS, "server": status.ViewVPS, "llm": status.ViewLLM, "24j": status.View24h, "24h": status.View24h}
+	"vps": status.ViewVPS, "server": status.ViewServer, "llm": status.ViewLLM, "24j": status.View24h, "24h": status.View24h}
 
 // statusReply answers /status [agen|vps|llm|24j].
 func statusReply(ctx context.Context, svc *status.Service, args string, log *slog.Logger) bot.Reply {
 	view, ok := statusViews[strings.ToLower(strings.TrimSpace(args))]
 	if !ok {
-		return bot.Reply{Text: "Pakai: /status [agen|vps|llm|24j]"}
+		return bot.Reply{Text: "Pakai: /status [laptop|server|vps|llm|24j]"}
 	}
 	c, err := svc.Report(ctx, view)
 	if err != nil {
@@ -806,11 +806,11 @@ func laptopCommand(ctx context.Context, cmd, args string, cmds *bot.Commands, st
 	var text string
 	switch cmd {
 	case "status":
-		c, err := st.Report(ctx, status.ViewAll)
+		sum, err := st.Summary(ctx) // plain text: the bubble font has no emoji
 		if err != nil {
 			return "", false
 		}
-		text = c.Text
+		text = sum
 	case "apps":
 		c, ok, err := ap.Command(ctx, "apps", args)
 		if err != nil || !ok {

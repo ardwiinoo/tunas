@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -27,7 +28,8 @@ type Service struct {
 	LLMEnabled bool
 	Primary    string
 	LLMCap     int
-	Credits    func(ctx context.Context) string // "" when search is off
+	// Credits reports the web search credits (month, day, monthly limit); ok=false when search is off.
+	Credits func(ctx context.Context) (month, day, limit int, ok bool)
 
 	Version string
 	Now     func() time.Time
@@ -56,7 +58,7 @@ func (s *Service) Gather(ctx context.Context) (Data, error) {
 			return d, err
 		}
 		l := Laptop{Name: agentstatus.Name(dev), Seen: dev.LastSeenAt, Online: agentstatus.Online(dev, now),
-			Version: dev.AgentVersion, Paused: dev.TrackingPaused, Pending: pending}
+			Version: dev.AgentVersion, Paused: dev.TrackingPaused, Pending: pending, TokenExpires: dev.ExpiresAt}
 		if raw, err := s.DB.DeviceStats(ctx, dev.ID); err == nil && len(raw) > 0 {
 			if st, err := agentstats.Parse(raw); err == nil {
 				l.Stats, l.StatsAt = &st, time.Unix(st.TS, 0)
@@ -68,6 +70,9 @@ func (s *Service) Gather(ctx context.Context) (Data, error) {
 		d.HostErr = sysstats.ErrHostOff
 	} else if h, err := sysstats.ReadHost(s.HostFile, now); err != nil {
 		d.HostErr = err
+		if errors.Is(err, sysstats.ErrHostStale) {
+			d.HostTS = h.TS
+		}
 	} else {
 		d.Host = &h
 	}
@@ -78,36 +83,31 @@ func (s *Service) Gather(ctx context.Context) (Data, error) {
 		return d, err
 	}
 	if s.Credits != nil {
-		d.Credits = s.Credits(ctx)
+		d.CreditsMonth, d.CreditsDay, d.CreditsLimit, d.CreditsOn = s.Credits(ctx)
 	}
-	d.Backup = s.backupLine(ctx)
+	d.WLBackup = s.worklogBackup(ctx)
 	d.Holidays = s.holidayLine(ctx)
 	return d, nil
 }
 
-func (s *Service) backupLine(ctx context.Context) string {
+// worklogBackup is the state of the worklog backup to GitHub: the last good
+// sync, and a month that is stuck (conflict or error).
+func (s *Service) worklogBackup(ctx context.Context) WorklogBackup {
 	sts, err := s.DB.SyncStates(ctx)
 	if err != nil || len(sts) == 0 {
-		return ""
+		return WorklogBackup{}
 	}
-	var last time.Time
-	bad := ""
+	b := WorklogBackup{Known: true}
 	for _, st := range sts {
-		if st.LastSyncedAt != nil && st.LastSyncedAt.After(last) {
-			last = *st.LastSyncedAt
+		if st.LastSyncedAt != nil && (b.Last == nil || st.LastSyncedAt.After(*b.Last)) {
+			t := *st.LastSyncedAt
+			b.Last = &t
 		}
 		if st.Status == "conflict" || st.Status == "error" {
-			bad = st.Month + " " + st.Status
+			b.Bad = st.Month + " " + st.Status
 		}
 	}
-	out := "belum pernah"
-	if !last.IsZero() {
-		out = "ok " + agentstatus.Clock(last, s.Now(), s.Loc)
-	}
-	if bad != "" {
-		out += " ⚠️ " + bad
-	}
-	return out
+	return b
 }
 
 func (s *Service) holidayLine(ctx context.Context) string {
@@ -207,30 +207,25 @@ func (s *Service) Sample(ctx context.Context) error {
 	return nil
 }
 
-// Summary is the server part of the report, shown in the laptop's bubble.
+// Summary is the server part of the short report shown in the laptop's
+// bubble: the conclusion, server, VPS, LLM and backup lines (plain text: the
+// bubble font has no emoji). The laptop adds its own line after the first.
 func (s *Service) Summary(ctx context.Context) (string, error) {
 	d, err := s.Gather(ctx)
 	if err != nil {
 		return "", err
 	}
-	lines := d.serverLines(false)
-	lines = append(lines, d.vpsLines(false)...)
-	lines = append(lines, d.llmLines(false)...)
-	return Plain(strings.Join(lines, "\n")), nil
+	return strings.Join(d.plainSummary(), "\n"), nil
 }
-
-var plainer = strings.NewReplacer("✅", "√", "⚠️", "!", "🖥 ", "", "🗄 ", "", "🤖 ", "", "💻 ", "", "🔎 ", "", "💾 ", "", "🌱 ", "", "📈 ", "")
-
-// Plain rewrites a report for the overlay bubble, whose font has no emoji.
-func Plain(s string) string { return plainer.Replace(s) }
 
 // Button is an inline button.
 type Button struct{ Text, Data string }
 
-// Card is a report with its keyboard.
+// Card is a report with its keyboard. Text is Telegram HTML.
 type Card struct {
 	Text string
 	Rows [][]Button
+	HTML bool
 }
 
 // CallbackPrefix marks the callback data of the report buttons.
@@ -243,11 +238,20 @@ func viewKey(v string) string {
 	return v
 }
 
+// keyboard is the summary's six buttons, or refresh and back on a detail page.
 func keyboard(current string) [][]Button {
+	if current != ViewAll {
+		return [][]Button{{
+			{"🔄 Segarkan", CallbackPrefix + "r:" + viewKey(current)},
+			{"⬅️ Ringkas", CallbackPrefix + "all"},
+		}}
+	}
 	return [][]Button{{
-		{"🔄 Segarkan", CallbackPrefix + "r:" + viewKey(current)},
-		{"💻 Agen", CallbackPrefix + ViewAgent},
-		{"🖥 VPS", CallbackPrefix + ViewVPS},
+		{"🔄 Segarkan", CallbackPrefix + "r:all"},
+		{"💻 Laptop", CallbackPrefix + ViewAgent},
+		{"🖥 Server", CallbackPrefix + ViewServer},
+	}, {
+		{"🗄 VPS", CallbackPrefix + ViewVPS},
 		{"🤖 LLM", CallbackPrefix + ViewLLM},
 		{"📈 24 jam", CallbackPrefix + View24h},
 	}}
@@ -264,7 +268,7 @@ func (s *Service) Report(ctx context.Context, view string) (Card, error) {
 			return Card{}, err
 		}
 	}
-	return Card{Text: d.Render(view), Rows: keyboard(view)}, nil
+	return Card{Text: d.Render(view), Rows: keyboard(view), HTML: true}, nil
 }
 
 // Callback handles a button tap. ok=false when data is not a report button.
@@ -275,7 +279,7 @@ func (s *Service) Callback(ctx context.Context, data string) (Card, bool, error)
 	}
 	view := rest
 	switch {
-	case rest == "r" || rest == "r:all":
+	case rest == "r" || rest == "r:all" || rest == "all":
 		view = ViewAll
 	case strings.HasPrefix(rest, "r:"):
 		view = strings.TrimPrefix(rest, "r:")

@@ -1,47 +1,55 @@
-// Package status builds the /status report (PRD Fase 8g): laptop agent,
-// Tunas server and VPS resource use against the targets of PRD section 9,
-// LLM use, search credits, backup and holiday cache. format.go is pure text
-// (testable); service.go gathers the numbers.
+// Package status builds the /status report (PRD Fase 8g, readable since Fase
+// 13): laptop agent, Tunas server and VPS resource use, LLM use, search
+// credits, backups. format.go holds the data and the small formatting helpers,
+// problems.go decides what needs attention, view.go renders the pages (pure
+// text, testable); service.go gathers the numbers.
 package status
 
 import (
-	"errors"
 	"fmt"
-	"sort"
+	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ardwiinoo/tunas/internal/agentstats"
-	"github.com/ardwiinoo/tunas/internal/agentstatus"
 	"github.com/ardwiinoo/tunas/internal/llmstats"
 	"github.com/ardwiinoo/tunas/internal/sysstats"
 )
 
-// Targets (PRD section 9) and alert thresholds.
+// Targets (PRD section 9) are the ideal; the alert thresholds below are the
+// limits that count as a problem. The memory marks use the thresholds (twice
+// the target for the agent), never the ideal.
 const (
-	TargetServerMB       = 60.0  // container RSS idle
-	TargetAgentMB        = 40.0  // agent without overlay
+	TargetServerMB       = 60.0  // container RSS idle (ideal)
+	TargetAgentMB        = 40.0  // agent without overlay (ideal)
 	TargetOverlayExtraMB = 120.0 // extra while the overlay is visible
-	TargetAgentCPU       = 1.0   // percent
+	TargetAgentCPU       = 1.0   // percent (ideal)
+	WarnFactor           = 2.0   // the agent is a problem above this many times its target
 	ServerMemPctMax      = 80.0  // of the container limit
 	VPSRAMPctMax         = 85.0
 	DiskPctMax           = 85
 	LLMUsePctMax         = 80.0
+	BackupHoursMax       = 36.0 // the newest database backup may not be older than this
+	TokenWarnDays        = 14   // a device token that runs out within this many days is a problem
+	// LineWidth is the longest line of the summary (it must not wrap on a phone).
+	LineWidth = 36
 )
 
 // Views of the report.
 const (
-	ViewAll   = ""
-	ViewAgent = "agen"
-	ViewVPS   = "vps"
-	ViewLLM   = "llm"
-	View24h   = "24j"
+	ViewAll    = ""
+	ViewAgent  = "agen"
+	ViewServer = "server"
+	ViewVPS    = "vps"
+	ViewLLM    = "llm"
+	View24h    = "24j"
 )
 
 // ValidView reports whether v is a known view.
 func ValidView(v string) bool {
 	switch v {
-	case ViewAll, ViewAgent, ViewVPS, ViewLLM, View24h:
+	case ViewAll, ViewAgent, ViewServer, ViewVPS, ViewLLM, View24h:
 		return true
 	}
 	return false
@@ -49,14 +57,15 @@ func ValidView(v string) bool {
 
 // Laptop is one device as shown in the report.
 type Laptop struct {
-	Name    string
-	Seen    *time.Time // last contact
-	Online  bool
-	Version string
-	Paused  bool
-	Pending int // events waiting on the server
-	Stats   *agentstats.Stats
-	StatsAt time.Time // when the server received Stats
+	Name         string
+	Seen         *time.Time // last contact
+	Online       bool
+	Version      string
+	Paused       bool
+	Pending      int // events waiting on the server
+	Stats        *agentstats.Stats
+	StatsAt      time.Time  // when the server received Stats
+	TokenExpires *time.Time // when the device token stops working (nil: never)
 }
 
 // Series is one metric's peak and average over the last 24 hours.
@@ -66,6 +75,13 @@ type Series struct {
 	Max   float64
 	Avg   float64
 	N     int
+}
+
+// WorklogBackup is the state of the worklog backup to GitHub.
+type WorklogBackup struct {
+	Known bool       // the backup is set up and has a state
+	Last  *time.Time // the last good sync
+	Bad   string     // "2026-11 conflict" when a month is stuck
 }
 
 // Data is everything a report needs.
@@ -78,6 +94,7 @@ type Data struct {
 
 	Host    *sysstats.Host
 	HostErr error // ErrHostOff | ErrHostStale | ErrHostBad | ErrHostEmpty
+	HostTS  int64 // when the stale snapshot was made (0 = unknown)
 
 	LLMEnabled bool
 	LLM        llmstats.Day
@@ -85,9 +102,13 @@ type Data struct {
 	LLMUsed    int // requests counted against the daily cap
 	LLMCap     int
 
-	Credits  string // "38/1000 kredit bulan ini ..." ("" = search off)
-	Backup   string // "ok 10:12" ...
-	Holidays string // "cache 2 hari" ...
+	CreditsOn    bool // web search is configured
+	CreditsMonth int
+	CreditsDay   int
+	CreditsLimit int
+
+	WLBackup WorklogBackup
+	Holidays string // "cache 2 hari" ... (detail page)
 
 	Last24h []Series
 
@@ -118,21 +139,94 @@ func num(f float64, digits int) string {
 	return strings.Replace(s, ".", ",", 1)
 }
 
-func gb(mb int64) string { return num(float64(mb)/1024, 1) }
-
-// Uptime formats seconds as "3j12m", "2h4j" or "45m".
-func Uptime(s int64) string {
-	d := time.Duration(s) * time.Second
+// Rel writes a time span for people: "5 dtk", "12 mnt", "1 jam 12 mnt",
+// "3 jam", "4 hari".
+func Rel(d time.Duration) string {
+	d = max(d, 0)
 	switch {
-	case d >= 48*time.Hour:
-		return fmt.Sprintf("%dh%dj", int(d.Hours())/24, int(d.Hours())%24)
-	case d >= time.Hour:
-		return fmt.Sprintf("%dj%dm", int(d.Hours()), int(d.Minutes())%60)
+	case d < time.Minute:
+		return fmt.Sprintf("%d dtk", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%d mnt", int(d.Minutes()))
+	case d < 48*time.Hour:
+		h, m := int(d.Hours()), int(d.Minutes())%60
+		if m == 0 {
+			return fmt.Sprintf("%d jam", h)
+		}
+		return fmt.Sprintf("%d jam %d mnt", h, m)
 	}
-	return fmt.Sprintf("%dm", int(d.Minutes()))
+	return fmt.Sprintf("%d hari", int(d.Hours()/24))
 }
 
-// AgentMemTarget is the memory target of an agent in a given overlay state.
+// Ago is Rel followed by "lalu".
+func Ago(d time.Duration) string { return Rel(d) + " lalu" }
+
+// Bar is a 5-segment bar for a percentage: ceil(pct / 20) segments are full
+// (0% is empty, 1% to 20% is one segment, 100% is all five).
+func Bar(pct float64) string {
+	n := int(math.Ceil(pct / 20))
+	n = min(max(n, 0), 5)
+	return strings.Repeat("▰", n) + strings.Repeat("▱", 5-n)
+}
+
+// Size writes bytes as "512 KB", "24 MB" or "1,9 GB".
+func Size(b int64) string {
+	switch {
+	case b >= 1<<30:
+		return num(float64(b)/(1<<30), 1) + " GB"
+	case b >= 1<<20:
+		return num(float64(b)/(1<<20), 0) + " MB"
+	case b >= 1<<10:
+		return num(float64(b)/(1<<10), 0) + " KB"
+	}
+	return fmt.Sprintf("%d B", b)
+}
+
+func gb(mb int64) string { return num(float64(mb)/1024, 1) }
+
+// fit cuts a line to the summary width with an ellipsis.
+func fit(s string) string {
+	if utf8.RuneCountInString(s) <= LineWidth {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:LineWidth-1]) + "…"
+}
+
+var shortMonths = [...]string{"Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"}
+
+// clock renders t as "03:15", "kemarin 03:15" or "27 Nov 03:15".
+func clock(t, now time.Time, loc *time.Location) string {
+	t, now = t.In(loc), now.In(loc)
+	switch dayDiff(t, now) {
+	case 0:
+		return t.Format("15:04")
+	case 1:
+		return "kemarin " + t.Format("15:04")
+	}
+	return fmt.Sprintf("%d %s %s", t.Day(), shortMonths[t.Month()-1], t.Format("15:04"))
+}
+
+// dayText renders the date of t as "hari ini", "kemarin" or "27 Nov".
+func dayText(t, now time.Time, loc *time.Location) string {
+	t, now = t.In(loc), now.In(loc)
+	switch dayDiff(t, now) {
+	case 0:
+		return "hari ini"
+	case 1:
+		return "kemarin"
+	}
+	return fmt.Sprintf("%d %s", t.Day(), shortMonths[t.Month()-1])
+}
+
+// dayDiff is the number of calendar days from t to now (0 = the same day).
+func dayDiff(t, now time.Time) int {
+	a := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+	b := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	return int(b.Sub(a).Hours() / 24)
+}
+
+// AgentMemTarget is the ideal memory of an agent in a given overlay state.
 func AgentMemTarget(overlay string) float64 {
 	if overlay == "visible" {
 		return TargetAgentMB + TargetOverlayExtraMB
@@ -140,104 +234,19 @@ func AgentMemTarget(overlay string) float64 {
 	return TargetAgentMB
 }
 
-func (l Laptop) head(now time.Time, loc *time.Location) string {
-	switch {
-	case l.Seen == nil:
-		return "belum pernah tersambung"
-	case l.Online:
-		s := "online"
-		if l.Stats != nil && l.Stats.SyncAgeS >= 0 {
-			s += fmt.Sprintf(" (sinkron %s lalu)", agentstatus.Ago(time.Duration(l.Stats.SyncAgeS)*time.Second))
-		} else {
-			s += fmt.Sprintf(" (terakhir terlihat %s lalu)", agentstatus.Ago(now.Sub(*l.Seen)))
-		}
-		return s
-	}
-	return fmt.Sprintf("offline sejak %s (%s)", agentstatus.Clock(*l.Seen, now, loc), agentstatus.Ago(now.Sub(*l.Seen)))
-}
+// AgentMemWarn is the memory above which an agent counts as a problem.
+func AgentMemWarn(overlay string) float64 { return WarnFactor * AgentMemTarget(overlay) }
 
-var overlayWords = map[string]string{"off": "mati", "hidden": "tersembunyi", "visible": "terlihat", "": "?"}
-
-var errWords = map[string]string{"network": "jaringan", "timeout": "timeout", "auth": "token ditolak", "server": "server error", "other": "lainnya"}
-
-func (d Data) laptopLines(detail bool) []string {
-	if len(d.Laptops) == 0 {
-		return []string{"💻 Laptop: belum ada perangkat (tunas-server device create --name laptop)"}
+// LLMUsePct is today's use of the daily cap (0 without a cap).
+func (d Data) LLMUsePct() float64 {
+	if d.LLMCap <= 0 {
+		return 0
 	}
-	var out []string
-	for _, l := range d.Laptops {
-		v := l.Version
-		if v == "" {
-			v = "?"
-		}
-		out = append(out, fmt.Sprintf("💻 %s: %s · agen %s", l.Name, l.head(d.Now, d.Loc), v))
-		if l.Stats == nil {
-			out = append(out, "   Statistik agen belum diterima (agen lama atau belum heartbeat).")
-			continue
-		}
-		s := *l.Stats
-		target := AgentMemTarget(s.Overlay)
-		memOK := s.PrivateMB <= target
-		cpuOK := s.CPUPct < TargetAgentCPU
-		note := ""
-		if !memOK {
-			note = fmt.Sprintf(" (target ≤ %s MB%s)", num(target, 0), map[bool]string{true: " dengan overlay", false: " tanpa overlay"}[s.Overlay == "visible"])
-		}
-		out = append(out, fmt.Sprintf("   Memori %s MB %s%s · CPU %s%% %s", num(s.PrivateMB, 0), Mark(memOK), note, num(s.CPUPct, 1), Mark(cpuOK)))
-		track := "aktif"
-		if s.Paused || l.Paused {
-			track = "dijeda"
-		}
-		out = append(out, fmt.Sprintf("   Antrean: %d aktivitas, %d catatan · overlay: %s · pelacakan: %s",
-			s.QueueAct, s.QueueWL, overlayWords[s.Overlay], track))
-		if detail {
-			out = append(out, fmt.Sprintf("   Working set %s MB · puncak %s MB · goroutine %d · naik %s",
-				num(s.WorkingMB, 0), num(s.PeakPrivMB, 0), s.Goroutines, Uptime(s.UptimeS)))
-			if s.CommitMB > 0 {
-				out = append(out, fmt.Sprintf("   Commit %s MB (dicadangkan dari sistem, sebagian besar bukan RAM)", num(s.CommitMB, 0)))
-			}
-			if s.LastErr != "" {
-				out = append(out, "   Kegagalan terakhir: "+errWords[s.LastErr])
-			}
-			out = append(out, fmt.Sprintf("   Event tertunda di server: %d · statistik diterima %s lalu",
-				l.Pending, agentstatus.Ago(d.Now.Sub(l.StatsAt))))
-		}
-	}
-	return out
-}
-
-func (d Data) serverLines(detail bool) []string {
-	s := d.Server
-	memMB := float64(s.MemBytes) / (1 << 20)
-	ok := memMB <= TargetServerMB && (s.MemLimit <= 0 || s.MemPct() <= d.thr().ServerMem)
-	line := fmt.Sprintf("🖥 Server Tunas: %s MB", num(memMB, 0))
-	if s.MemLimit > 0 {
-		line += fmt.Sprintf(" / %s MB (%s%%)", num(float64(s.MemLimit)/(1<<20), 0), num(s.MemPct(), 0))
-	}
-	line += " " + Mark(ok)
-	if !ok {
-		line += fmt.Sprintf(" (target ≤ %s MB)", num(TargetServerMB, 0))
-	}
-	if !s.CgroupOK {
-		line += " · cgroup tidak terbaca, ini memori Go"
-	}
-	line += fmt.Sprintf(" · CPU %s%% · goroutine %d", num(s.CPUPct, 1), s.Goroutines)
-	out := []string{line}
-	if s.PoolMax > 0 || s.DBBytes > 0 {
-		out = append(out, fmt.Sprintf("   Database: %s MB · koneksi %d/%d", num(float64(s.DBBytes)/(1<<20), 0), s.PoolAcq, s.PoolMax))
-	}
-	if detail {
-		out = append(out, fmt.Sprintf("   Go heap %s MB · Go sys %s MB · naik %s · versi %s",
-			num(s.GoHeapMB, 1), num(s.GoSysMB, 1), Uptime(s.UptimeS), s.Version))
-		for _, t := range s.Tables {
-			out = append(out, fmt.Sprintf("   tabel %s: %s MB", t.Name, num(float64(t.Bytes)/(1<<20), 1)))
-		}
-	}
-	return out
+	return 100 * float64(d.LLMUsed) / float64(d.LLMCap)
 }
 
 // HostProblems lists what is wrong on the VPS (empty = fine). Used by the
-// report marks and by the alerts.
+// report and by the alerts.
 func HostProblems(h sysstats.Host, t Thresholds) []string {
 	var p []string
 	if h.MemPct() > t.VPSRAM {
@@ -263,161 +272,11 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-func (d Data) vpsLines(detail bool) []string {
-	if d.HostErr != nil || d.Host == nil {
-		msg := "data VPS tidak tersedia"
-		switch {
-		case errors.Is(d.HostErr, sysstats.ErrHostOff):
-			msg = "dimatikan (HOST_STATS_FILE kosong)"
-		case errors.Is(d.HostErr, sysstats.ErrHostStale):
-			msg = "data VPS basi, cek cron host-stats"
-		case errors.Is(d.HostErr, sysstats.ErrHostEmpty):
-			msg = "berkas belum ada, pasang cron host-stats"
-		case errors.Is(d.HostErr, sysstats.ErrHostBad):
-			msg = "berkas host.json tidak terbaca atau bentuknya salah"
-		}
-		return []string{"🗄 VPS: " + msg + " ⚠️"}
+// fitBullet cuts a problem line so that it still fits after its "• ".
+func fitBullet(s string) string {
+	if utf8.RuneCountInString(s) <= LineWidth-2 {
+		return s
 	}
-	h := *d.Host
-	problems := HostProblems(h, d.thr())
-	line := fmt.Sprintf("🗄 VPS: RAM %s/%s GB (%s%%) · swap %s MB", gb(h.MemTotalMB-h.MemAvailMB), gb(h.MemTotalMB), num(h.MemPct(), 0), num(float64(h.SwapUsedMB), 0))
-	for _, dk := range h.Disks {
-		line += fmt.Sprintf(" · disk %s %d%%", dk.Mount, dk.UsedPct)
-	}
-	line += fmt.Sprintf(" · beban %s %s %s %s", num(h.Load[0], 2), num(h.Load[1], 2), num(h.Load[2], 2), Mark(len(problems) == 0))
-	out := []string{line}
-	if len(problems) > 0 {
-		out = append(out, "   Perhatian: "+strings.Join(problems, ", "))
-	}
-	var cs []string
-	for _, c := range h.Containers {
-		cs = append(cs, fmt.Sprintf("%s %s MB", c.Name, num(c.MemMB, 0)))
-	}
-	if len(cs) > 0 {
-		out = append(out, "   Kontainer: "+strings.Join(cs, " · "))
-	}
-	if detail {
-		out = append(out, fmt.Sprintf("   %d CPU · naik %s · data %s lalu", h.CPUs, Uptime(h.UptimeS), agentstatus.Ago(d.Now.Sub(time.Unix(h.TS, 0)))))
-		for _, dk := range h.Disks {
-			out = append(out, fmt.Sprintf("   disk %s: %d%% terpakai, sisa %s GB", dk.Mount, dk.UsedPct, num(dk.FreeGB, 1)))
-		}
-		for _, c := range h.Containers {
-			hl := ""
-			if c.Health != "" {
-				hl = " · " + c.Health
-			}
-			lim := ""
-			if c.MemLimitMB > 0 {
-				lim = " / " + num(c.MemLimitMB, 0)
-			}
-			out = append(out, fmt.Sprintf("   %s: %s%s MB · CPU %s%% · %s%s", c.Name, num(c.MemMB, 0), lim, num(c.CPUPct, 1), c.Status, hl))
-		}
-	}
-	return out
-}
-
-// LLMUsePct is today's use of the daily cap (0 without a cap).
-func (d Data) LLMUsePct() float64 {
-	if d.LLMCap <= 0 {
-		return 0
-	}
-	return 100 * float64(d.LLMUsed) / float64(d.LLMCap)
-}
-
-func (d Data) llmLines(detail bool) []string {
-	if !d.LLMEnabled {
-		return []string{"🤖 LLM: nonaktif (BIFROST_API_KEY / LLM_PRIMARY_MODEL belum diisi)"}
-	}
-	p, f, fail := d.LLM.Totals(d.Primary)
-	line := fmt.Sprintf("🤖 LLM hari ini: %d/%d %s · utama %d · cadangan %d · gagal %d",
-		d.LLMUsed, d.LLMCap, Mark(d.LLMUsePct() <= d.thr().LLM), p, f, fail)
-	out := []string{line}
-	if detail {
-		names := d.LLM.Names(d.Primary)
-		if len(names) == 0 {
-			out = append(out, "   Belum ada panggilan model hari ini.")
-		}
-		for _, n := range names {
-			m := d.LLM.Models[n]
-			role := "cadangan"
-			if n == d.Primary {
-				role = "utama"
-			}
-			s := fmt.Sprintf("   %s (%s): %d berhasil, %d gagal", n, role, m.OK, m.Fail)
-			if m.OK > 0 {
-				s += fmt.Sprintf(" · rata-rata %s dtk", num(float64(m.MS)/float64(m.OK)/1000, 1))
-			}
-			if len(m.Kinds) > 0 {
-				var ks []string
-				for k, c := range m.Kinds {
-					ks = append(ks, fmt.Sprintf("%s %d", k, c))
-				}
-				sort.Strings(ks)
-				s += " (" + strings.Join(ks, ", ") + ")"
-			}
-			out = append(out, s)
-		}
-		out = append(out, "   Hitungan batas harian memuat semua permintaan; percobaan model dicatat per percobaan.")
-	}
-	return out
-}
-
-func (d Data) otherLines() []string {
-	var out []string
-	if d.Credits != "" {
-		out = append(out, "🔎 "+d.Credits)
-	}
-	var tail []string
-	if d.Backup != "" {
-		tail = append(tail, "💾 Backup worklog: "+d.Backup)
-	}
-	if d.Holidays != "" {
-		tail = append(tail, "libur: "+d.Holidays)
-	}
-	if len(tail) > 0 {
-		out = append(out, strings.Join(tail, " · "))
-	}
-	return out
-}
-
-func (d Data) seriesLines() []string {
-	out := []string{"📈 24 jam terakhir (puncak · rata-rata)"}
-	n := 0
-	for _, s := range d.Last24h {
-		if s.N == 0 {
-			continue
-		}
-		n++
-		out = append(out, fmt.Sprintf("   %s: %s%s · %s%s (%d cuplikan)", s.Label, num(s.Max, 1), s.Unit, num(s.Avg, 1), s.Unit, s.N))
-	}
-	if n == 0 {
-		out = append(out, "   Belum ada cuplikan (dicuplik tiap 5 menit sejak server naik).")
-	}
-	return out
-}
-
-// Render builds the text of a view.
-func (d Data) Render(view string) string {
-	var lines []string
-	head := fmt.Sprintf("🌱 Tunas · %s · naik %s", d.Version, Uptime(d.Server.UptimeS))
-	switch view {
-	case ViewAgent:
-		lines = append([]string{head}, d.laptopLines(true)...)
-	case ViewVPS:
-		lines = append([]string{head}, d.vpsLines(true)...)
-		lines = append(lines, d.serverLines(true)...)
-	case ViewLLM:
-		lines = append([]string{head}, d.llmLines(true)...)
-		lines = append(lines, d.otherLines()...)
-	case View24h:
-		lines = append([]string{head}, d.seriesLines()...)
-	default:
-		lines = append([]string{head}, d.laptopLines(false)...)
-		lines = append(lines, d.serverLines(false)...)
-		lines = append(lines, d.vpsLines(false)...)
-		lines = append(lines, d.llmLines(false)...)
-		lines = append(lines, d.otherLines()...)
-	}
-	lines = append(lines, "diperbarui "+d.Now.In(d.Loc).Format("15:04:05"))
-	return strings.Join(lines, "\n")
+	r := []rune(s)
+	return string(r[:LineWidth-3]) + "…"
 }

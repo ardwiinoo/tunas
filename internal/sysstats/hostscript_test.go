@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -104,5 +105,94 @@ esac
 	}
 	if h, err := ReadHost(out, time.Now()); err != nil || len(h.Containers) != 0 || h.MemTotalMB != 2000 {
 		t.Fatalf("without docker: %+v %v", h, err)
+	}
+}
+
+// The backup folder: only the time, the sizes and the count of the newest
+// files reach host.json, never a name or a content.
+func TestHostStatsScriptBackupFolder(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	for _, tool := range []string{"awk", "df", "cut", "mktemp", "find", "sort"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("no %s", tool)
+		}
+	}
+	dir := t.TempDir()
+	proc := filepath.Join(dir, "proc")
+	write(t, proc, "uptime", "1000.00 900.00\n")
+	write(t, proc, "loadavg", "0.10 0.10 0.10 1/1 1\n")
+	write(t, proc, "cpuinfo", "processor\t: 0\n")
+	write(t, proc, "meminfo", "MemTotal:        2048000 kB\nMemAvailable:     819200 kB\nSwapTotal:       0 kB\nSwapFree:        0 kB\n")
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "host-stats.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(backupDir string) Host {
+		t.Helper()
+		out := filepath.Join(dir, "host.json")
+		cmd := exec.Command(sh, script, out)
+		cmd.Env = append(os.Environ(), "PROC_DIR="+proc, "DOCKER_BIN="+filepath.Join(dir, "tidak-ada"), "DISK_MOUNTS=/", "BACKUP_DIR="+backupDir)
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("script failed: %v\n%s", err, b)
+		}
+		raw, _ := os.ReadFile(out)
+		if strings.Contains(string(raw), "rahasia") {
+			t.Fatalf("a backup file name leaked:\n%s", raw)
+		}
+		h, err := ReadHost(out, time.Now())
+		if err != nil {
+			t.Fatalf("the server cannot read it: %v\n%s", err, raw)
+		}
+		return h
+	}
+	// a missing folder and an empty one look the same: no backup yet
+	if h := run(filepath.Join(dir, "tidak-ada-folder")); h.Backup == nil || h.Backup.Count != 0 || h.Backup.LatestTS != 0 {
+		t.Fatalf("missing folder: %+v", h.Backup)
+	}
+	bdir := filepath.Join(dir, "backups")
+	if err := os.MkdirAll(bdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if h := run(bdir); h.Backup == nil || h.Backup.Count != 0 {
+		t.Fatalf("empty folder: %+v", h.Backup)
+	}
+	now := time.Now()
+	files := []struct {
+		name string
+		size int
+		age  time.Duration
+	}{{"rahasia-lama.dump", 1000, 50 * time.Hour}, {"rahasia-lalu.dump", 2000, 26 * time.Hour}, {"rahasia-baru.dump", 3000, 2 * time.Hour}}
+	for _, f := range files {
+		p := filepath.Join(bdir, f.name)
+		if err := os.WriteFile(p, make([]byte, f.size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, now.Add(-f.age), now.Add(-f.age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(bdir, "subfolder"), 0o755); err != nil { // folders are not backups
+		t.Fatal(err)
+	}
+	b := run(bdir).Backup
+	if b == nil || b.Count != 3 || b.LatestBytes != 3000 || b.PrevBytes != 2000 {
+		t.Fatalf("backup = %+v", b)
+	}
+	if want := now.Add(-2 * time.Hour).Unix(); b.LatestTS < want-2 || b.LatestTS > want+2 {
+		t.Fatalf("latest time %d, want about %d", b.LatestTS, want)
+	}
+	// a file from an older script (no backup field) still parses
+	h, err := ParseHost(strings.NewReader(`{"ts":`+strconv.FormatInt(now.Unix(), 10)+`,"uptime_s":1,"load":[0,0,0],"cpus":1,"mem_total_mb":1,"mem_used_mb":0,"mem_avail_mb":1,"swap_total_mb":0,"swap_used_mb":0,"disks":[],"containers":[]}`), now)
+	if err != nil || h.Backup != nil {
+		t.Fatalf("old file: %+v %v", h.Backup, err)
+	}
+	for _, bad := range []string{`"backup":{"latest_ts":-1,"latest_bytes":0,"prev_bytes":0,"count":0}`, `"backup":{"latest_ts":1,"latest_bytes":0,"prev_bytes":0,"count":0,"name":"x"}`} {
+		raw := `{"ts":` + strconv.FormatInt(now.Unix(), 10) + `,"uptime_s":1,"load":[0,0,0],"cpus":1,"mem_total_mb":1,"mem_used_mb":0,"mem_avail_mb":1,"swap_total_mb":0,"swap_used_mb":0,"disks":[],"containers":[],` + bad + `}`
+		if _, err := ParseHost(strings.NewReader(raw), now); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
 	}
 }
