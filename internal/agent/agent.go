@@ -63,6 +63,8 @@ type Agent struct {
 	OnSay func(text string, d time.Duration)
 	// OnFocusEnd tells the overlay a focus session ended (a cheer or a short note).
 	OnFocusEnd func(e FocusEnd)
+	// Power reads the battery state for the low-battery warning; nil = none (Fase 12e).
+	Power      PowerSource
 	OnOpenChat func(text string)
 	OnNote     func(text string)
 	// Notify reads the Windows notification state (full screen, presentation);
@@ -99,6 +101,7 @@ type Agent struct {
 	amb         ambientState
 	greet       greetState
 	focus       focusState
+	battery     batteryState
 	holdFrom    time.Time // since when a due reminder waits for do-not-disturb to end (a.mu)
 	proj        projectState
 	dom         domainState
@@ -230,6 +233,7 @@ func (a *Agent) SampleOnce(ctx context.Context, interval time.Duration) error {
 		a.stepGreetings(ctx, now, idle)
 	}
 	a.stepFocus(ctx, now)
+	a.stepBattery(ctx, now, idle)
 
 	a.mu.Lock()
 	a.nextReminder(now)

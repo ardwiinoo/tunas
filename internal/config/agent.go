@@ -32,6 +32,7 @@ type Agent struct {
 	Extension             AgentExtension      `yaml:"extension"`
 	TLS                   AgentTLS            `yaml:"tls"`
 	Ambient               AgentAmbient        `yaml:"ambient"`
+	Battery               AgentBattery        `yaml:"battery"`
 }
 
 // AgentAmbient limits the bubbles nobody asked for (Fase 12a): a daily budget,
@@ -48,6 +49,15 @@ type AgentAmbient struct {
 	DNDApps []string `yaml:"dnd_apps"`
 	// ReminderHoldMinutes is how long a due reminder waits during do-not-disturb.
 	ReminderHoldMinutes int `yaml:"reminder_hold_minutes"`
+}
+
+// AgentBattery is the low-battery warning (Fase 12e). It only reads this laptop's
+// own power state; nothing is sent to the server.
+type AgentBattery struct {
+	Enabled         bool `yaml:"enabled"`
+	WarnPercent     int  `yaml:"warn_percent"`     // first warning at or below this, on battery
+	CriticalPercent int  `yaml:"critical_percent"` // second warning at or below this
+	GapMinutes      int  `yaml:"gap_minutes"`      // at least this long between two warnings
 }
 
 // DefaultExtensionID is the id of the extension in this repository's
@@ -152,6 +162,7 @@ func DefaultAgent() *Agent {
 		Bubble:     AgentBubble{IdleCloseSeconds: 60},
 		Speech:     AgentSpeech{MsPerChar: 40, MinSeconds: 2, MaxSeconds: 8},
 		Projects:   AgentProjects{Editors: projects.DefaultEditors()},
+		Battery:    AgentBattery{Enabled: true, WarnPercent: 20, CriticalPercent: 10, GapMinutes: 30},
 		Ambient: AgentAmbient{QuietStart: "22:00", QuietEnd: "06:00", BudgetLow: 3, BudgetMid: 8, BudgetHigh: 15,
 			DNDApps:             []string{"Zoom.exe", "Teams.exe", "ms-teams.exe", "Webex.exe", "CiscoCollabHost.exe", "obs64.exe", "obs32.exe", "POWERPNT.EXE:slideshow"},
 			ReminderHoldMinutes: 30},
@@ -251,6 +262,7 @@ func (c *Agent) Validate() error {
 		errs = append(errs, errors.New("bubble.idle_close_seconds must be 10..600"))
 	}
 	errs = append(errs, c.Ambient.validate()...)
+	errs = append(errs, c.Battery.validate()...)
 	return errors.Join(errs...)
 }
 
@@ -334,6 +346,17 @@ func (a AgentAmbient) validate() []error {
 	}
 	if a.ReminderHoldMinutes < 1 || a.ReminderHoldMinutes > 120 {
 		errs = append(errs, errors.New("ambient.reminder_hold_minutes must be 1..120"))
+	}
+	return errs
+}
+
+func (b AgentBattery) validate() []error {
+	var errs []error
+	if !(2 <= b.CriticalPercent && b.CriticalPercent < b.WarnPercent && b.WarnPercent <= 50) {
+		errs = append(errs, errors.New("battery: need 2 <= critical_percent < warn_percent <= 50"))
+	}
+	if b.GapMinutes < 1 || b.GapMinutes > 240 {
+		errs = append(errs, errors.New("battery.gap_minutes must be 1..240"))
 	}
 	return errs
 }
