@@ -50,6 +50,7 @@ var (
 	pRegisterHotKey      = user32.NewProc("RegisterHotKey")
 	pUnregisterHotKey    = user32.NewProc("UnregisterHotKey")
 	pSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+	pGetAsyncKeyState    = user32.NewProc("GetAsyncKeyState")
 	pEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
 	pGetMonitorInfoW     = user32.NewProc("GetMonitorInfoW")
 	pSetDpiAwareness     = user32.NewProc("SetProcessDpiAwarenessContext")
@@ -79,6 +80,7 @@ const (
 	vkPrior         = 0x21
 	vkNext          = 0x22
 	vkUp            = 0x26
+	vkEscape        = 0x1B
 	vkDown          = 0x28
 	wmTimer         = 0x0113
 	wmHotkey        = 0x0312
@@ -165,9 +167,12 @@ type Overlay struct {
 	OnTegur      func(working bool)    // the owner answered the distraction nudge
 	OnChoice     func(kind, id string) // the owner answered a choice bubble (id "" = closed with Esc)
 	OnQuit       func()                // tray "Keluar"
-	LogPath      string                // tray "Buka log" ("" = disabled, e.g. --debug)
-	conn         atomic.Int32          // agent.ConnState, set from any goroutine
-	visible      atomic.Bool           // mirrors shown for State()
+	// OnClickJoke is called after the owner clicked the character and it reacted: a
+	// daily joke may follow (Fase 14b). Called on the UI thread; it must not wait.
+	OnClickJoke func(now time.Time)
+	LogPath     string       // tray "Buka log" ("" = disabled, e.g. --debug)
+	conn        atomic.Int32 // agent.ConnState, set from any goroutine
+	visible     atomic.Bool  // mirrors shown for State()
 
 	cfg      config.AgentOverlay
 	log      *slog.Logger
@@ -210,6 +215,8 @@ type Overlay struct {
 	petOn      atomic.Bool  // the watering game is on (set by the agent)
 	petStage   atomic.Int32 // its growth stage 1..6
 	waterCh    chan struct{}
+	imgCh      chan []byte // pictures of a joke waiting for the UI thread (Fase 14b)
+	jokeImg    JokeImage   // the picture that is up (UI thread only)
 	// WaterFn waters Tunas (the agent); nil = no game.
 	WaterFn func()
 
@@ -264,7 +271,7 @@ func New(cfg config.AgentOverlay, chat ChatAPI, log *slog.Logger) (*Overlay, err
 	return &Overlay{
 		cfg: cfg, log: log, chat: chat, renderer: Procedural{},
 		formCh: make(chan forms.Output, 8), replyCh: make(chan chatResult, 1),
-		wlCh: make(chan agent.WorklogEvent, 4), wlResCh: make(chan worklogResult, 1), calCh: make(chan calResult, 4), tegurCh: make(chan string, 2), choiceCh: make(chan ChoiceAsk, 4), chatCh: make(chan string, 2), sayCh: make(chan sayMsg, 2), waterCh: make(chan struct{}, 2),
+		wlCh: make(chan agent.WorklogEvent, 4), wlResCh: make(chan worklogResult, 1), calCh: make(chan calResult, 4), tegurCh: make(chan string, 2), choiceCh: make(chan ChoiceAsk, 4), chatCh: make(chan string, 2), sayCh: make(chan sayMsg, 2), waterCh: make(chan struct{}, 2), imgCh: make(chan []byte, 1),
 		measure: Measurer(mf), scale: 1, visibleMs: visibleTick,
 	}, nil
 }
@@ -389,6 +396,11 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		o.tick(now)
 		return 0
 	case wmHotkey:
+		if o.jokeImg.Active() { // the hotkey closes a joke picture
+			o.jokeImg.Close()
+			o.sync(now)
+			return 0
+		}
 		if o.cal != nil { // the hotkey closes the calendar
 			o.closeCalendar(now)
 			return 0
@@ -431,6 +443,11 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			return 0
 		}
 	case wmLButtonDown:
+		if o.jokeImg.Active() { // a click closes a joke picture
+			o.jokeImg.Close()
+			o.sync(now)
+			return 0
+		}
 		if o.cal != nil {
 			return 0 // the card is closed with Esc or the hotkey, not by a stray click
 		}
@@ -676,6 +693,8 @@ func (o *Overlay) tick(now time.Time) {
 	o.drainChoice(now)
 	o.drainChat(now)
 	o.drainSay(now)
+	o.drainJoke(now)
+	o.tickJokeImage(now)
 	o.drainWater(now)
 	o.trayTick()
 	o.updateEco(now)
@@ -688,7 +707,7 @@ func (o *Overlay) tick(now time.Time) {
 
 // sync applies the presenter state: show/hide, timer rate, and redraw.
 func (o *Overlay) sync(now time.Time) {
-	want := o.p.Visible() || o.cal != nil || o.idleCharacter()
+	want := o.p.Visible() || o.cal != nil || o.jokeImg.Active() || o.idleCharacter()
 	if want != o.shown {
 		o.shown = want
 		o.visible.Store(o.shown)
@@ -709,6 +728,14 @@ func (o *Overlay) sync(now time.Time) {
 		return
 	}
 	if o.shown {
+		if o.jokeImg.Active() { // a picture does not move: draw it again only now and then
+			if now.Sub(o.lastIdleDraw) < stillFrameInterval {
+				return
+			}
+			o.lastIdleDraw = now
+			o.render(now)
+			return
+		}
 		if o.idleFrameSkipped(now) {
 			return
 		}
@@ -770,6 +797,15 @@ func (o *Overlay) render(now time.Time) {
 	if o.canvas == nil || o.face == nil {
 		o.place()
 		if o.canvas == nil || o.face == nil {
+			return
+		}
+	}
+	if o.jokeImg.Active() { // a joke picture replaces the character and the bubble
+		if c := o.jokeImg.Card(); c.Scale != o.scale { // the screen changed under it: drop it
+			o.jokeImg.Close()
+		} else {
+			DrawImageCard(o.canvas, c, o.scale)
+			o.present()
 			return
 		}
 	}

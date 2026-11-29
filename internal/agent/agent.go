@@ -59,6 +59,13 @@ type Agent struct {
 	// OnAsk shows a question with keyed answers (the overtime question); OnOpenChat
 	// opens the chat box with text typed in; OnNote shows a short note.
 	OnAsk func(ChoiceAsk)
+	// OnJoke shows a daily joke: a sentence (a text bubble) or a picture (Fase 14b).
+	// Nothing of it is stored.
+	OnJoke func(Joke)
+	// JokeRand and JokeGo are for tests: random numbers, and how the background
+	// fetch runs (nil = the real ones).
+	JokeRand func(n int) int
+	JokeGo   func(func())
 	// OnSay shows a short text bubble for the given time (the morning greeting).
 	OnSay func(text string, d time.Duration)
 	// OnFocusEnd tells the overlay a focus session ended (a cheer or a short note).
@@ -109,6 +116,7 @@ type Agent struct {
 	battery     batteryState
 	pet         petState
 	mood        moodState
+	joke        jokeState
 	holdFrom    time.Time // since when a due reminder waits for do-not-disturb to end (a.mu)
 	proj        projectState
 	dom         domainState

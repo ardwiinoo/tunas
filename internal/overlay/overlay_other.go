@@ -30,6 +30,7 @@ type Overlay struct {
 	FocusProgress func(now time.Time) (float64, bool)
 	WaterFn       func()
 	Eco           func() bool
+	OnClickJoke   func(now time.Time)
 	OnQuit        func()
 	LogPath       string
 }
@@ -64,6 +65,9 @@ func (*Overlay) Cheer(string, time.Duration) {}
 
 // Say does nothing.
 func (*Overlay) Say(string, time.Duration) {}
+
+// ShowImage does nothing.
+func (*Overlay) ShowImage([]byte) {}
 
 // SetClickLines does nothing.
 func (*Overlay) SetClickLines([]string) {}

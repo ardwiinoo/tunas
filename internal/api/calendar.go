@@ -35,7 +35,7 @@ type CommandFunc func(ctx context.Context, cmd, args string) (text string, ok bo
 var laptopCommands = map[string]bool{
 	"cal": true, "log": true, "today": true, "tasks": true, "done": true, "status": true,
 	"form": true, "apps": true, "rekap": true, "domain": true,
-	"lembur": true, "jamkerja": true, "dnd": true, "cerewet": true, "tunas": true,
+	"lembur": true, "jamkerja": true, "dnd": true, "cerewet": true, "tunas": true, "jokes": true,
 }
 
 // localCommands never need the server's text.

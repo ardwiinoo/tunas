@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -276,6 +277,14 @@ func run(cfgPath string, debug, background bool) error {
 	ov.OnTegur = a.TegurAnswer
 	a.OnAsk = ov.Ask
 	a.OnSay = ov.Say
+	a.OnJoke = func(j agent.Joke) { // a sentence in a bubble, or a picture card (Fase 14b); nothing is stored
+		if len(j.Image) > 0 {
+			ov.ShowImage(j.Image)
+		} else if j.Text != "" {
+			ov.Say(j.Text, agent.JokeShowFor(j.Text))
+		}
+	}
+	ov.OnClickJoke = func(now time.Time) { a.JokeOnClick(now, rand.IntN) }
 	a.Power = agent.SystemPower() // the low-battery warning (Fase 12e); local only
 	a.SetBatteryLines(modeLines(log, "baterai"))
 	focusLines := modeLines(log, "fokus")["selesai"]

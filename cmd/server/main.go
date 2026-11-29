@@ -38,6 +38,8 @@ import (
 	"github.com/ardwiinoo/tunas/internal/forms"
 	"github.com/ardwiinoo/tunas/internal/ghbackup"
 	"github.com/ardwiinoo/tunas/internal/holidays"
+	"github.com/ardwiinoo/tunas/internal/jokecmd"
+	"github.com/ardwiinoo/tunas/internal/jokes"
 	"github.com/ardwiinoo/tunas/internal/lembur"
 	"github.com/ardwiinoo/tunas/internal/llm"
 	"github.com/ardwiinoo/tunas/internal/llmstats"
@@ -231,6 +233,8 @@ func serve() error {
 			log.Warn("pet xp for a worklog failed", "err", err)
 		}
 	}
+	jokeSvc := &jokes.Service{Source: jokes.NewClient(log), Settings: db} // the only thing stored: jokes.mode
+	jokeCmd := &jokecmd.Service{Jokes: jokeSvc}
 	quietSvc := &quiet.Service{DB: db, Loc: cfg.Location, Now: time.Now}
 	focusSvc := &focus.Service{DB: db, Now: time.Now, Loc: cfg.Location}
 	focusSvc.OnCompleted = func(ctx context.Context, minutes int) {
@@ -282,6 +286,8 @@ func serve() error {
 			return petSvc.Command(ctx, cmd, args), true
 		case "fokus":
 			return bot.Reply{Text: focusSvc.Command(ctx, args)}, true
+		case "jokes":
+			return jokeCmd.Command(ctx, args), true
 		case "dnd":
 			return bot.Reply{Text: quietSvc.DND(ctx, args)}, true
 		case "cerewet":
@@ -312,6 +318,9 @@ func serve() error {
 		return asst.HandleText(ctx, text)
 	}
 	tgBot.OnCallback = func(ctx context.Context, data string) bot.Reply {
+		if r, ok := jokeCmd.Callback(ctx, data); ok {
+			return r
+		}
 		if r, ok, err := devSvc.Callback(ctx, data); ok {
 			if err != nil {
 				log.Error("devices callback failed", "err", err)
@@ -373,7 +382,7 @@ func serve() error {
 			Calendar: calendarAPI{wl},
 			Notify:   func(ctx context.Context, text string) error { return tgBot.NotifyOwner(ctx, text) },
 			Command: func(ctx context.Context, cmd, args string) (string, bool) {
-				return laptopCommand(ctx, cmd, args, cmds, statusSvc, appsSvc, domainSvc, wl, lemSvc, quietSvc, petSvc, cfg.Location)
+				return laptopCommand(ctx, cmd, args, cmds, statusSvc, appsSvc, domainSvc, wl, lemSvc, quietSvc, petSvc, jokeCmd, cfg.Location)
 			},
 			// the bubble uses the same pipeline as Telegram (intent, fixed
 			// queries, confirmation), plus "cari ..." for web search
@@ -402,6 +411,7 @@ func serve() error {
 			Worklog:  worklogAPI{svc: wl, rem: rem},
 			Overtime: overtimeAPI{lemSvc},
 			Pet:      petAPI{petSvc},
+			Jokes:    jokeSvc,
 			Day:      func(ctx context.Context) (any, error) { return daySvc.Day(ctx) },
 			Ambient: func(ctx context.Context) (*time.Time, string, error) {
 				u, err := quietSvc.Until(ctx)
@@ -825,7 +835,7 @@ func (c calendarAPI) Delete(ctx context.Context, id int64) error {
 
 // laptopCommand runs a slash command from the laptop's bubble and returns its text.
 func laptopCommand(ctx context.Context, cmd, args string, cmds *bot.Commands, st *status.Service, ap *apps.Service,
-	dom *domaincmd.Service, wl *worklog.Service, lem *lembur.Service, qt *quiet.Service, ps *pet.Service, loc *time.Location) (string, bool) {
+	dom *domaincmd.Service, wl *worklog.Service, lem *lembur.Service, qt *quiet.Service, ps *pet.Service, jk *jokecmd.Service, loc *time.Location) (string, bool) {
 	const maxText = 3500
 	var text string
 	switch cmd {
@@ -856,6 +866,8 @@ func laptopCommand(ctx context.Context, cmd, args string, cmds *bot.Commands, st
 		text = wl.JamKerja(ctx, args)
 	case "tunas":
 		text = ps.Command(ctx, "tunas", args).Text
+	case "jokes":
+		text = jk.Text(ctx, args)
 	case "dnd":
 		text = qt.DND(ctx, args)
 	case "cerewet":
