@@ -10,13 +10,14 @@
 # The file holds numbers and container names only: no environment variables,
 # no arguments, no hostnames, no secrets. The server rejects any other field.
 #
-# For tests the sources can be replaced: PROC_DIR, DOCKER_BIN, DISK_MOUNTS.
+# For tests the sources can be replaced: PROC_DIR, DOCKER_BIN, DISK_MOUNTS, BACKUP_DIR.
 set -eu
 
 OUT=${1:-/srv/monitor/host.json}
 PROC=${PROC_DIR:-/proc}
 DOCKER=${DOCKER_BIN:-docker}
 DISKS=${DISK_MOUNTS:-"/ /srv"}
+BACKUP=${BACKUP_DIR:-/srv/backups/tunas}
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/tunas-host.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
@@ -84,9 +85,22 @@ END {
 	print out
 }' "$TMP/ps" "$TMP/health" "$TMP/stats")
 
+# database backups: only metadata of the newest two files in the folder (time,
+# sizes, count); never names or contents. BACKUP_DIR defaults to /srv/backups/tunas.
+backup='{"latest_ts":0,"latest_bytes":0,"prev_bytes":0,"count":0}'
+if [ -d "$BACKUP" ]; then
+	files=$(find "$BACKUP" -maxdepth 1 -type f -printf '%T@ %s\n' 2>/dev/null | sort -rn || true)
+	if [ -n "$files" ]; then
+		backup=$(printf '%s\n' "$files" | awk '
+			NR == 1 { split($1, p, "."); lt = p[1]; lb = $2 }
+			NR == 2 { pb = $2 }
+			END { printf "{\"latest_ts\":%d,\"latest_bytes\":%d,\"prev_bytes\":%d,\"count\":%d}", lt, lb, pb, NR }')
+	fi
+fi
+
 umask 022
 mkdir -p "$(dirname "$OUT")"
 tmpfile="$OUT.tmp.$$"
-printf '{"ts":%s,"uptime_s":%s,"load":[%s,%s,%s],"cpus":%s,"mem_total_mb":%s,"mem_used_mb":%s,"mem_avail_mb":%s,"swap_total_mb":%s,"swap_used_mb":%s,"disks":[%s],"containers":[%s]}\n' \
-	"$now" "$uptime_s" "$l1" "$l2" "$l3" "$cpus" "$mem_total" "$mem_used" "$mem_avail" "$swap_total" "$swap_used" "$disks" "$containers" > "$tmpfile"
+printf '{"ts":%s,"uptime_s":%s,"load":[%s,%s,%s],"cpus":%s,"mem_total_mb":%s,"mem_used_mb":%s,"mem_avail_mb":%s,"swap_total_mb":%s,"swap_used_mb":%s,"disks":[%s],"containers":[%s],"backup":%s}\n' \
+	"$now" "$uptime_s" "$l1" "$l2" "$l3" "$cpus" "$mem_total" "$mem_used" "$mem_avail" "$swap_total" "$swap_used" "$disks" "$containers" "$backup" > "$tmpfile"
 mv "$tmpfile" "$OUT"   # atomic: the server never sees half a file

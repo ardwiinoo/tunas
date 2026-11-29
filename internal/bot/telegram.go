@@ -49,6 +49,9 @@ type Reply struct {
 	// message as it is (only the toast).
 	Toast string
 	Keep  bool
+	// HTML: Text uses Telegram's HTML subset (<b>, <pre>) and its own text is already
+	// escaped by the caller.
+	HTML bool
 }
 
 // keyboard builds the inline keyboard of r (nil when it has none).
@@ -195,6 +198,9 @@ func (t *Telegram) handleCallback(ctx context.Context, b *tg.Bot, q *models.Call
 // EditReply replaces a message's text and keyboard (no keyboard = removed).
 func (t *Telegram) EditReply(ctx context.Context, chatID int64, msgID int, r Reply) error {
 	p := &tg.EditMessageTextParams{ChatID: chatID, MessageID: msgID, Text: r.Text}
+	if r.HTML {
+		p.ParseMode = models.ParseModeHTML
+	}
 	if kb := r.keyboard(); kb != nil {
 		p.ReplyMarkup = kb
 	} else {
@@ -226,6 +232,9 @@ func (t *Telegram) SendReply(ctx context.Context, chatID int64, r Reply) error {
 // SendReplyID sends a message and returns its id (to edit it later).
 func (t *Telegram) SendReplyID(ctx context.Context, chatID int64, r Reply) (int, error) {
 	p := &tg.SendMessageParams{ChatID: chatID, Text: r.Text}
+	if r.HTML {
+		p.ParseMode = models.ParseModeHTML
+	}
 	if kb := r.keyboard(); kb != nil {
 		p.ReplyMarkup = kb
 	}

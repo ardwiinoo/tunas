@@ -38,29 +38,28 @@ func ok(b bool) string {
 
 var overlayWords = map[string]string{"off": "mati", "hidden": "tersembunyi", "visible": "terlihat", "": "?"}
 
-// LocalStatusText is the agent's own part of /status in the bubble and the
-// tray's status card: plain text, no emoji.
+// LocalStatusText is the agent's own line of /status in the bubble and the
+// tray's status card: plain text, no emoji. Memory is judged against the
+// warning limit (twice the target), not the ideal, and only a problem gets a
+// mark (PRD Fase 13).
 func LocalStatusText(s agentstats.Stats) string {
 	target := targetMemMB
 	if s.Overlay == "visible" {
 		target = targetMemOverlayMB
 	}
-	up := time.Duration(s.UptimeS) * time.Second
-	track := "aktif"
+	ram := fmt.Sprintf("RAM %s MB", num1(s.PrivateMB, 0))
+	if s.PrivateMB > 2*target {
+		ram += " !"
+	}
+	cpu := fmt.Sprintf("CPU %s%%", num1(s.CPUPct, 1))
+	if s.CPUPct >= 2*targetCPUPct {
+		cpu += " !"
+	}
+	line := fmt.Sprintf("Laptop: %s · %s · antrean %d", ram, cpu, s.QueueAct+s.QueueWL)
 	if s.Paused {
-		track = "dijeda"
+		line += " · pelacakan dijeda"
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Laptop: agen %s, naik %dj%dm", s.Version, int(up.Hours()), int(up.Minutes())%60)
-	fmt.Fprintf(&b, "\nMemori %s MB %s (target %s MB) · CPU %s%% %s",
-		num1(s.PrivateMB, 0), ok(s.PrivateMB <= target), num1(target, 0), num1(s.CPUPct, 1), ok(s.CPUPct < targetCPUPct))
-	fmt.Fprintf(&b, "\nAntrean: %d aktivitas, %d catatan · overlay: %s · pelacakan: %s", s.QueueAct, s.QueueWL, overlayWords[s.Overlay], track)
-	if s.SyncAgeS >= 0 {
-		fmt.Fprintf(&b, "\nSinkron terakhir %d detik lalu", s.SyncAgeS)
-	} else {
-		b.WriteString("\nBelum pernah sinkron")
-	}
-	return b.String()
+	return line
 }
 
 // StatusSummary fetches the server, VPS and LLM part of /status.
@@ -75,26 +74,29 @@ func (c *Client) StatusSummary(ctx context.Context) (string, error) {
 }
 
 // StatusReport is the card of the tray's "Status…" and "/status" in the
-// bubble: live local numbers, then the server's summary (or why it is
-// missing).
+// bubble: the server's short report (conclusion first) with the laptop's own
+// live line right after the conclusion; or, when the server cannot be reached,
+// that said plainly and only the laptop line.
 func (a *Agent) StatusReport(ctx context.Context, api interface {
 	StatusSummary(context.Context) (string, error)
 }) string {
 	a.SampleStats(ctx)
-	var parts []string
+	local := "Statistik laptop belum tersedia."
 	if s, ok := a.Stats(); ok {
-		parts = append(parts, LocalStatusText(s))
-	} else {
-		parts = append(parts, "Statistik agen belum tersedia.")
+		local = LocalStatusText(s)
 	}
-	if api != nil {
-		if text, err := api.StatusSummary(ctx); err == nil && text != "" {
-			parts = append(parts, text)
-		} else {
-			parts = append(parts, "Server tidak terjangkau, hanya angka laptop.")
-		}
+	if api == nil {
+		return local
 	}
-	return strings.Join(parts, "\n")
+	text, err := api.StatusSummary(ctx)
+	if err != nil || text == "" {
+		return "Server tidak terjangkau.\n" + local
+	}
+	head, rest, _ := strings.Cut(text, "\n")
+	if rest == "" {
+		return head + "\n" + local
+	}
+	return head + "\n" + local + "\n" + rest
 }
 
 // StatsFileMaxAge is how old the local statistics file may be before the

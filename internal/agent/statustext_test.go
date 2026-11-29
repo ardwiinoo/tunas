@@ -13,21 +13,26 @@ import (
 	"github.com/ardwiinoo/tunas/internal/agentstats"
 )
 
-func TestLocalStatusTextMarks(t *testing.T) {
-	s := agentstats.Stats{TS: 1, Version: "main-86a5e8c", UptimeS: 3*3600 + 12*60, PrivateMB: 54.2, CPUPct: 0.4, QueueWL: 2, SyncAgeS: 8, Overlay: "hidden"}
-	out := LocalStatusText(s)
-	for _, want := range []string{"agen main-86a5e8c, naik 3j12m", "Memori 54 MB ! (target 40 MB) · CPU 0,4% √", "Antrean: 0 aktivitas, 2 catatan · overlay: tersembunyi · pelacakan: aktif", "Sinkron terakhir 8 detik lalu"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("missing %q in:\n%s", want, out)
-		}
+func TestLocalStatusTextMarksOnlyProblems(t *testing.T) {
+	s := agentstats.Stats{TS: 1, Version: "main-86a5e8c", PrivateMB: 58, CPUPct: 0.4, QueueAct: 1, QueueWL: 2, SyncAgeS: 8, Overlay: "hidden"}
+	if out := LocalStatusText(s); out != "Laptop: RAM 58 MB · CPU 0,4% · antrean 3" {
+		t.Fatalf("58 MB is above the ideal of 40 but within the limit of 80: no mark.\n%s", out)
 	}
-	s.Overlay, s.PrivateMB, s.Paused, s.SyncAgeS = "visible", 150, true, -1
-	out = LocalStatusText(s)
-	if !strings.Contains(out, "Memori 150 MB √ (target 160 MB)") || !strings.Contains(out, "pelacakan: dijeda") || !strings.Contains(out, "Belum pernah sinkron") {
-		t.Errorf("overlay visible:\n%s", out)
+	s.PrivateMB = 80
+	if out := LocalStatusText(s); strings.Contains(out, "!") {
+		t.Fatalf("80 MB is the limit, not over it:\n%s", out)
+	}
+	s.PrivateMB, s.CPUPct = 90, 2
+	if out := LocalStatusText(s); out != "Laptop: RAM 90 MB ! · CPU 2% ! · antrean 3" {
+		t.Fatalf("over the limits:\n%s", out)
+	}
+	// the overlay visible allows far more memory
+	s.Overlay, s.PrivateMB, s.CPUPct, s.Paused = "visible", 300, 0.2, true
+	if out := LocalStatusText(s); out != "Laptop: RAM 300 MB · CPU 0,2% · antrean 3 · pelacakan dijeda" {
+		t.Fatalf("overlay visible:\n%s", out)
 	}
 	// the bubble font cannot draw emoji or a check mark
-	for _, r := range out {
+	for _, r := range LocalStatusText(s) + LocalStatusText(agentstats.Stats{PrivateMB: 99, CPUPct: 9}) {
 		if r > 0x2000 && r != '√' && r != '·' {
 			t.Errorf("rune %q (%U) is not drawable in the bubble", r, r)
 		}
@@ -41,18 +46,30 @@ type fakeSummary struct {
 
 func (f fakeSummary) StatusSummary(context.Context) (string, error) { return f.text, f.err }
 
-func TestStatusReportCombinesLocalAndServer(t *testing.T) {
+func TestStatusReportPutsTheLaptopRightAfterTheConclusion(t *testing.T) {
 	ctx := context.Background()
 	fp := &fakeProc{s: ProcSample{PrivateBytes: 30 << 20, WorkingSet: 20 << 20}}
 	a := &Agent{Cfg: testCfg(), Buf: openBuf(t), Log: slog.New(slog.DiscardHandler), Version: "v", Proc: fp}
 	a.init()
-	out := a.StatusReport(ctx, fakeSummary{text: "Server Tunas: 38 MB √"})
-	if !strings.Contains(out, "Memori 30 MB √") || !strings.Contains(out, "Server Tunas: 38 MB √") {
-		t.Fatalf("report:\n%s", out)
+	server := "Tunas: semua normal √\nServer: RAM 8% · CPU 0,4%\nVPS: RAM 40% · disk 12%\nLLM: 0 / 30 hari ini\nBackup: DB 03:15 √"
+	out := a.StatusReport(ctx, fakeSummary{text: server})
+	want := "Tunas: semua normal √\nLaptop: RAM 30 MB · CPU 0% · antrean 0\nServer: RAM 8% · CPU 0,4%\nVPS: RAM 40% · disk 12%\nLLM: 0 / 30 hari ini\nBackup: DB 03:15 √"
+	if out != want {
+		t.Fatalf("report:\n%s\nwant:\n%s", out, want)
+	}
+	if n := len(strings.Split(out, "\n")); n != 6 {
+		t.Fatalf("the bubble report has %d lines, want 6 (conclusion, laptop, server, VPS, LLM, backup)", n)
+	}
+	// a server answer of one line still gets the laptop under it
+	if out := a.StatusReport(ctx, fakeSummary{text: "Tunas: semua normal √"}); out != "Tunas: semua normal √\nLaptop: RAM 30 MB · CPU 0% · antrean 0" {
+		t.Fatalf("short answer:\n%s", out)
 	}
 	out = a.StatusReport(ctx, fakeSummary{err: errors.New("dial tcp 10.0.0.1: refused")})
-	if !strings.Contains(out, "Memori 30 MB") || !strings.Contains(out, "Server tidak terjangkau") || strings.Contains(out, "10.0.0.1") {
+	if out != "Server tidak terjangkau.\nLaptop: RAM 30 MB · CPU 0% · antrean 0" || strings.Contains(out, "10.0.0.1") {
 		t.Fatalf("offline report (no error text may leak):\n%s", out)
+	}
+	if out := a.StatusReport(ctx, nil); out != "Laptop: RAM 30 MB · CPU 0% · antrean 0" {
+		t.Fatalf("without a server: %q", out)
 	}
 }
 
