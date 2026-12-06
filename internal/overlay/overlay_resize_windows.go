@@ -161,7 +161,7 @@ func (o *Overlay) persistSize() {
 
 // settleWindow lets a window that is big and hidden fall back to the basic size.
 func (o *Overlay) settleWindow(now time.Time) {
-	if o.shown || (o.plan.W == WindowW && o.plan.H == WindowH && o.winW == WindowW) {
+	if o.shown || o.workW == 0 || (o.plan.W == WindowW && o.plan.H == WindowH && o.winW == WindowW) {
 		return
 	}
 	maxW, maxH := o.anchor.MaxWindow(o.workW, o.workH)
