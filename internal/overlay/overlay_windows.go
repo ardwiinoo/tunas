@@ -863,7 +863,7 @@ func (o *Overlay) place() {
 	if o.winW == 0 {
 		o.winW, o.winH = WindowW, WindowH
 	}
-	if scale != o.scale || o.canvas == nil {
+	if scale != o.scale || o.canvas == nil || o.face == nil {
 		o.scale = scale
 		if f, err := NewFace(fontSize * scale); err == nil {
 			o.face = f
