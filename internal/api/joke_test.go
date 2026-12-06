@@ -15,12 +15,20 @@ import (
 
 type fakeJokes struct {
 	mode  string
+	state jokes.State
 	res   jokes.Result
 	ok    bool
 	asked []string
 }
 
 func (f *fakeJokes) Mode(context.Context) string { return f.mode }
+func (f *fakeJokes) State(context.Context) jokes.State {
+	st := f.state
+	if st.Mode == "" {
+		st.Mode = f.mode
+	}
+	return st
+}
 func (f *fakeJokes) Joke(_ context.Context, kind string) (jokes.Result, bool) {
 	f.asked = append(f.asked, kind)
 	return f.res, f.ok
@@ -123,5 +131,38 @@ func TestStateCarriesTheJokeMode(t *testing.T) {
 func TestJokesAreOnTheBubbleWhitelist(t *testing.T) {
 	if !laptopCommands["jokes"] {
 		t.Fatal("jokes is not a bubble command")
+	}
+}
+
+func TestStateCarriesTheTimingSettingsAndStillTheOldMode(t *testing.T) {
+	click, limit, morning := 0, 12, false
+	fj := &fakeJokes{state: jokes.State{Mode: "campur", Show: "lama", Morning: &morning, Times: []string{"10:30", "15:00"}, Click: &click, Limit: &limit}}
+	srv, token := jokeServer(t, fj)
+	h := &harness{t: t, srv: srv}
+	code, out := h.do("GET", "/v1/agent/state", token, nil)
+	if code != 200 || out["jokes_mode"] != "campur" {
+		t.Fatalf("an older laptop reads jokes_mode: %d %v", code, out["jokes_mode"])
+	}
+	j, _ := out["jokes"].(map[string]any)
+	if j["mode"] != "campur" || j["show"] != "lama" || j["morning"] != false || j["click"] != float64(0) || j["limit"] != float64(12) {
+		t.Fatalf("jokes = %v", j)
+	}
+	if ts, _ := j["times"].([]any); len(ts) != 2 || ts[0] != "10:30" || ts[1] != "15:00" {
+		t.Fatalf("times = %v", j["times"])
+	}
+	// nothing set: only the mode is sent (the laptop then uses its yaml and the defaults)
+	fj2 := &fakeJokes{mode: "teks"}
+	srv2, token2 := jokeServer(t, fj2)
+	h2 := &harness{t: t, srv: srv2}
+	_, out = h2.do("GET", "/v1/agent/state", token2, nil)
+	j, _ = out["jokes"].(map[string]any)
+	if len(j) != 1 || j["mode"] != "teks" || out["jokes_mode"] != "teks" {
+		t.Fatalf("unset settings were sent: %v", j)
+	}
+	// a server without a joke source sends neither
+	h3 := newHarness(t)
+	_, out = h3.do("GET", "/v1/agent/state", h3.token, nil)
+	if out["jokes"] != nil || out["jokes_mode"] != "" {
+		t.Fatalf("no source: %v %v", out["jokes"], out["jokes_mode"])
 	}
 }

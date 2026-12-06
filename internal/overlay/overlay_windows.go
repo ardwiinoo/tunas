@@ -230,8 +230,8 @@ type Overlay struct {
 	petOn      atomic.Bool  // the watering game is on (set by the agent)
 	petStage   atomic.Int32 // its growth stage 1..6
 	waterCh    chan struct{}
-	imgCh      chan []byte // pictures of a joke waiting for the UI thread (Fase 14b)
-	jokeImg    JokeImage   // the picture that is up (UI thread only)
+	imgCh      chan jokeImgMsg // pictures of a joke waiting for the UI thread (Fase 14b)
+	jokeImg    JokeImage       // the picture that is up (UI thread only)
 
 	// Fase 15: the bubble size and the window around the character (UI thread only)
 	anchor        Anchor     // where the character sits (the one place that knows the corner)
@@ -301,7 +301,7 @@ func New(cfg config.AgentOverlay, chat ChatAPI, log *slog.Logger) (*Overlay, err
 	return &Overlay{
 		cfg: cfg, log: log, chat: chat, renderer: Procedural{},
 		formCh: make(chan forms.Output, 8), replyCh: make(chan chatResult, 1),
-		wlCh: make(chan agent.WorklogEvent, 4), wlResCh: make(chan worklogResult, 1), calCh: make(chan calResult, 4), tegurCh: make(chan string, 2), choiceCh: make(chan ChoiceAsk, 4), chatCh: make(chan string, 2), sayCh: make(chan sayMsg, 2), waterCh: make(chan struct{}, 2), imgCh: make(chan []byte, 1),
+		wlCh: make(chan agent.WorklogEvent, 4), wlResCh: make(chan worklogResult, 1), calCh: make(chan calResult, 4), tegurCh: make(chan string, 2), choiceCh: make(chan ChoiceAsk, 4), chatCh: make(chan string, 2), sayCh: make(chan sayMsg, 2), waterCh: make(chan struct{}, 2), imgCh: make(chan jokeImgMsg, 1),
 		measure: Measurer(mf), scale: 1, visibleMs: visibleTick,
 	}, nil
 }
@@ -758,6 +758,7 @@ func (o *Overlay) tick(now time.Time) {
 	o.drainJoke(now)
 	o.tickJokeImage(now)
 	o.tickDrag(now)
+	o.p.SetHover(o.hover.OnBubble())
 	o.drainWater(now)
 	o.trayTick()
 	o.updateEco(now)

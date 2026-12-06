@@ -208,6 +208,7 @@ func (c *ImageCard) Release() {
 // is taken, and when it ends (time, Esc, a click).
 type JokeImage struct {
 	card *ImageCard
+	hold HoverPause // the timer: it stops while the cursor is on the card (Fase 16)
 	// Free is called after a picture closes, to give its memory back to the system
 	// (nil = debug.FreeOSMemory in the background).
 	Free func()
@@ -221,7 +222,7 @@ func (j *JokeImage) Card() *ImageCard { return j.card }
 
 // Offer takes a picture unless one is already up or the character is busy
 // (busy: a question, the text box, the calendar). It reports whether it was taken.
-func (j *JokeImage) Offer(data []byte, s float64, now time.Time, busy bool, bubbleW int) bool {
+func (j *JokeImage) Offer(data []byte, s float64, now time.Time, busy bool, bubbleW int, showFor time.Duration) bool {
 	if j.card != nil || busy {
 		return false
 	}
@@ -230,17 +231,21 @@ func (j *JokeImage) Offer(data []byte, s float64, now time.Time, busy bool, bubb
 	if err != nil {
 		return false
 	}
-	j.card = c
+	if showFor <= 0 {
+		showFor = ImageShowFor
+	}
+	c.Until = now.Add(showFor)
+	j.card, j.hold = c, NewHoverPause(c.Until)
 	return true
 }
 
-// Tick closes the picture after ImageShowFor, or at once when Esc is down. It
-// reports whether it closed.
-func (j *JokeImage) Tick(now time.Time, escDown bool) bool {
+// Tick closes the picture when its time is up (it stands still while the cursor
+// is on it: over), or at once when Esc is down. It reports whether it closed.
+func (j *JokeImage) Tick(now time.Time, escDown, over bool) bool {
 	if j.card == nil {
 		return false
 	}
-	if escDown || !now.Before(j.card.Until) {
+	if j.hold.Tick(now, over) || escDown {
 		j.Close()
 		return true
 	}

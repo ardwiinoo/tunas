@@ -70,7 +70,10 @@ func (*Overlay) Cheer(string, time.Duration) {}
 func (*Overlay) Say(string, time.Duration) {}
 
 // ShowImage does nothing.
-func (*Overlay) ShowImage([]byte) {}
+func (*Overlay) ShowImage([]byte, time.Duration) {}
+
+// SayJoke does nothing.
+func (*Overlay) SayJoke(string, time.Duration) {}
 
 // SetClickLines does nothing.
 func (*Overlay) SetClickLines([]string) {}

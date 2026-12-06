@@ -251,6 +251,7 @@ func (a *Agent) SampleOnce(ctx context.Context, interval time.Duration) error {
 	if !a.Paused() {
 		a.stepOvertime(ctx, now, idle, cat)
 		a.stepGreetings(ctx, now, idle)
+		a.stepJokeSchedule(now, s.Idle)
 	}
 	a.stepFocus(ctx, now)
 	a.stepBattery(ctx, now, idle)

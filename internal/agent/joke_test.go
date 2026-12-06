@@ -421,19 +421,6 @@ func (g *greetJokeAPI) Joke(ctx context.Context, kind string) (JokeReply, error)
 	return g.joke.Joke(ctx, kind)
 }
 
-func TestJokeShowFor(t *testing.T) {
-	if got := JokeShowFor("pendek"); got != JokeMinShow {
-		t.Errorf("short = %v", got)
-	}
-	if got := JokeShowFor(strings.Repeat("a", 200)); got != JokeMaxShow {
-		t.Errorf("long = %v", got)
-	}
-	mid := JokeShowFor(strings.Repeat("a", 100))
-	if mid <= JokeMinShow || mid >= JokeMaxShow {
-		t.Errorf("mid = %v", mid)
-	}
-}
-
 // ---- nothing is stored, nothing is logged ----
 
 func TestLogsHaveNoJokeContent(t *testing.T) {

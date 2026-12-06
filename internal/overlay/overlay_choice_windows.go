@@ -80,6 +80,16 @@ type sayMsg struct {
 	text string
 	d    time.Duration
 	hop  bool // with a small jump (a cheer)
+	joke bool // a daily joke: its timer stops while the cursor is on it
+}
+
+// SayJoke shows a daily joke as a bubble for d; the time stops while the cursor is
+// on it. Safe from any goroutine.
+func (o *Overlay) SayJoke(text string, d time.Duration) {
+	select {
+	case o.sayCh <- sayMsg{text: text, d: d, joke: true}:
+	default:
+	}
 }
 
 // Say shows a short text bubble for d. Safe from any goroutine.
@@ -97,7 +107,11 @@ func (o *Overlay) drainSay(now time.Time) {
 			if o.charHidden || o.CharacterOff || o.cal != nil {
 				continue
 			}
-			o.p.Say(m.text, m.d, now)
+			if m.joke {
+				o.p.SayJoke(m.text, m.d, now)
+			} else {
+				o.p.Say(m.text, m.d, now)
+			}
 			if m.hop && !o.p.NoAnimations {
 				o.p.hopAt = now
 			}
@@ -168,7 +182,7 @@ func (o *Overlay) focusRunning() bool {
 // Safe from any goroutine.
 func (o *Overlay) Cheer(text string, d time.Duration) {
 	select {
-	case o.sayCh <- sayMsg{text, d, true}:
+	case o.sayCh <- sayMsg{text: text, d: d, hop: true}:
 	default:
 	}
 }
@@ -223,11 +237,16 @@ func (o *Overlay) drainWater(now time.Time) {
 	}
 }
 
-// ShowImage shows the picture of a joke (JPEG or PNG bytes). Safe from any
+type jokeImgMsg struct {
+	data []byte
+	d    time.Duration // how long it stays (0 = the default)
+}
+
+// ShowImage shows the picture of a joke (JPEG or PNG bytes) for d. Safe from any
 // goroutine; it is dropped when the character is busy or a picture is up.
-func (o *Overlay) ShowImage(data []byte) {
+func (o *Overlay) ShowImage(data []byte, d time.Duration) {
 	select {
-	case o.imgCh <- data:
+	case o.imgCh <- jokeImgMsg{data: data, d: d}:
 	default:
 	}
 }
@@ -236,12 +255,12 @@ func (o *Overlay) ShowImage(data []byte) {
 func (o *Overlay) drainJoke(now time.Time) {
 	for {
 		select {
-		case data := <-o.imgCh:
+		case m := <-o.imgCh:
 			if o.canvas == nil {
 				o.place() // the picture is scaled for the screen it will be shown on
 			}
 			busy := o.charHidden || o.CharacterOff || o.cal != nil || o.p.State != Idle || o.p.Watering(now) || o.canvas == nil
-			o.jokeImg.Offer(data, o.scale, now, busy, o.bsize.W)
+			o.jokeImg.Offer(m.data, o.scale, now, busy, o.bsize.W, m.d)
 		default:
 			return
 		}
@@ -256,5 +275,5 @@ func (o *Overlay) tickJokeImage(now time.Time) {
 		return
 	}
 	esc, _, _ := pGetAsyncKeyState.Call(vkEscape)
-	o.jokeImg.Tick(now, esc&0x8000 != 0)
+	o.jokeImg.Tick(now, esc&0x8000 != 0, o.hover.OnBubble())
 }

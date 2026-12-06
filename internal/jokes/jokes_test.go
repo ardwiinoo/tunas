@@ -547,8 +547,8 @@ func TestPackageHasNoWritingCode(t *testing.T) {
 		for _, loc := range forbidden.FindAllIndex(b, -1) {
 			line := bytes.Count(b[:loc[0]], []byte("\n")) + 1
 			// the one write is the mode setting in service.go
-			if f == "service.go" && strings.Contains(string(b[loc[0]:min(loc[1]+20, len(b))]), "SetSetting(ctx, ModeKey") {
-				continue
+			if (f == "service.go" || f == "settings.go") && regexp.MustCompile(`^SetSetting\(ctx, (ModeKey|KeyShow|KeyMorning|KeyTimes|KeyClick|KeyLimit),`).Match(b[loc[0]:min(loc[1]+30, len(b))]) {
+				continue // the mode and the five timing settings are the only writes
 			}
 			if f == "service.go" && strings.Contains(string(b[loc[0]:min(loc[1]+30, len(b))]), "SetSetting(ctx context.Context") {
 				continue // the interface declaration

@@ -279,9 +279,9 @@ func run(cfgPath string, debug, background bool) error {
 	a.OnSay = ov.Say
 	a.OnJoke = func(j agent.Joke) { // a sentence in a bubble, or a picture card (Fase 14b); nothing is stored
 		if len(j.Image) > 0 {
-			ov.ShowImage(j.Image)
+			ov.ShowImage(j.Image, j.ShowFor)
 		} else if j.Text != "" {
-			ov.Say(j.Text, agent.JokeShowFor(j.Text))
+			ov.SayJoke(j.Text, j.ShowFor)
 		}
 	}
 	ov.LoadBubbleSize, ov.SaveBubbleSize = a.BubbleSize, a.SetBubbleSize // the size stays on this laptop
