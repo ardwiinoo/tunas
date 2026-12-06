@@ -413,6 +413,9 @@ func Frame(c *Canvas, r Renderer, sc Scene, f forms.Form, face font.Face, a Anim
 	}
 	if sc.Bubble.W > 0 {
 		DrawBubble(c, sc.Bubble, sc.TailX, s)
+		if sc.Grip.W > 0 {
+			DrawGrip(c, sc.Grip, sc.Right, sc.GripHot, s)
+		}
 		for i, line := range sc.Lines {
 			c.Text(face, line, (sc.Bubble.X+BubblePad)*s, (sc.Bubble.Y+BubblePad+float64(i)*LineHeight+1)*s, ColBubbleInk)
 		}

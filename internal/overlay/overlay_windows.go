@@ -51,6 +51,13 @@ var (
 	pUnregisterHotKey    = user32.NewProc("UnregisterHotKey")
 	pSetForegroundWindow = user32.NewProc("SetForegroundWindow")
 	pGetAsyncKeyState    = user32.NewProc("GetAsyncKeyState")
+	pSetCapture          = user32.NewProc("SetCapture")
+	pReleaseCapture      = user32.NewProc("ReleaseCapture")
+	pSetCursor           = user32.NewProc("SetCursor")
+	pLoadCursorW         = user32.NewProc("LoadCursorW")
+	pTrackMouseEvent     = user32.NewProc("TrackMouseEvent")
+	pGetDoubleClickTime  = user32.NewProc("GetDoubleClickTime")
+	pScreenToClient      = user32.NewProc("ScreenToClient")
 	pEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
 	pGetMonitorInfoW     = user32.NewProc("GetMonitorInfoW")
 	pSetDpiAwareness     = user32.NewProc("SetProcessDpiAwarenessContext")
@@ -64,39 +71,47 @@ var (
 )
 
 const (
-	wsPopup         = 0x80000000
-	wsExLayered     = 0x00080000
-	wsExTopmost     = 0x00000008
-	wsExToolWindow  = 0x00000080
-	swHide          = 0
-	swShowNoActive  = 4
-	swShow          = 5
-	wmDestroy       = 0x0002
-	wmClose         = 0x0010
-	wmMouseActivate = 0x0021
-	wmChar          = 0x0102
-	wmKeyDown       = 0x0100
-	wmMouseWheel    = 0x020A
-	vkPrior         = 0x21
-	vkNext          = 0x22
-	vkUp            = 0x26
-	vkEscape        = 0x1B
-	vkDown          = 0x28
-	wmTimer         = 0x0113
-	wmHotkey        = 0x0312
-	wmLButtonDown   = 0x0201
-	maNoActivate    = 3
-	ulwAlpha        = 2
-	acSrcAlpha      = 1
-	modAlt          = 0x0001
-	modNoRepeat     = 0x4000
-	vkSpace         = 0x20
-	hotkeyID        = 1
-	timerID         = 1
-	swpNoActivate   = 0x0010
-	swpNoSize       = 0x0001
-	swpNoMove       = 0x0002
-	monitorPrimary  = 1
+	wsPopup          = 0x80000000
+	wsExLayered      = 0x00080000
+	wsExTopmost      = 0x00000008
+	wsExToolWindow   = 0x00000080
+	swHide           = 0
+	swShowNoActive   = 4
+	swShow           = 5
+	wmDestroy        = 0x0002
+	wmClose          = 0x0010
+	wmMouseActivate  = 0x0021
+	wmChar           = 0x0102
+	wmKeyDown        = 0x0100
+	wmMouseWheel     = 0x020A
+	wmMouseMove      = 0x0200
+	wmSetCursor      = 0x0020
+	wmCaptureChanged = 0x0215
+	wmMouseLeave     = 0x02A3
+	tmeLeave         = 0x2
+	idcSizeNWSE      = 32642 // diagonal resize 1 (north-west / south-east)
+	idcSizeNESW      = 32643 // diagonal resize 2 (north-east / south-west)
+	htClient         = 1
+	vkPrior          = 0x21
+	vkNext           = 0x22
+	vkUp             = 0x26
+	vkEscape         = 0x1B
+	vkDown           = 0x28
+	wmTimer          = 0x0113
+	wmHotkey         = 0x0312
+	wmLButtonDown    = 0x0201
+	maNoActivate     = 3
+	ulwAlpha         = 2
+	acSrcAlpha       = 1
+	modAlt           = 0x0001
+	modNoRepeat      = 0x4000
+	vkSpace          = 0x20
+	hotkeyID         = 1
+	timerID          = 1
+	swpNoActivate    = 0x0010
+	swpNoSize        = 0x0001
+	swpNoMove        = 0x0002
+	monitorPrimary   = 1
 )
 
 var hwndTopmost = ^uintptr(0) // (HWND)-1
@@ -217,6 +232,21 @@ type Overlay struct {
 	waterCh    chan struct{}
 	imgCh      chan []byte // pictures of a joke waiting for the UI thread (Fase 14b)
 	jokeImg    JokeImage   // the picture that is up (UI thread only)
+
+	// Fase 15: the bubble size and the window around the character (UI thread only)
+	anchor        Anchor     // where the character sits (the one place that knows the corner)
+	plan          WinPlan    // the window size, and when it goes back to the basic size
+	winW, winH    int        // the window now, logical px
+	workW, workH  int        // the monitor's work area, logical px
+	workL, workT  int32      // its top left, device px
+	bsize         BubbleSize // the size the owner chose
+	sizeLoaded    bool
+	hover         Hover
+	drag          *Drag
+	lastGripClick time.Time
+	// LoadBubbleSize and SaveBubbleSize keep the size in the agent's buffer (not on the server).
+	LoadBubbleSize func() string
+	SaveBubbleSize func(string)
 	// WaterFn waters Tunas (the agent); nil = no game.
 	WaterFn func()
 
@@ -430,9 +460,9 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			case vkDown:
 				o.p.ScrollBy(-1)
 			case vkPrior:
-				o.p.ScrollBy(MaxLines - 1)
+				o.p.ScrollBy(o.scene.RowCount() - 1)
 			case vkNext:
-				o.p.ScrollBy(-(MaxLines - 1))
+				o.p.ScrollBy(-(o.scene.RowCount() - 1))
 			}
 			o.sync(now)
 		}
@@ -442,7 +472,39 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			o.sync(now)
 			return 0
 		}
+	case wmMouseMove:
+		o.mouseMove(lp, now)
+		return 0
+	case wmMouseLeave:
+		if o.hover.Leave() {
+			o.sync(now)
+		}
+		return 0
+	case wmSetCursor:
+		if lp&0xFFFF == htClient && o.gripUnderCursor() {
+			id := uintptr(idcSizeNESW) // a character on the left: the grip is at the top right
+			if o.anchor.Right() {
+				id = idcSizeNWSE // a character on the right: the grip is at the top left
+			}
+			cur, _, _ := pLoadCursorW.Call(0, id)
+			pSetCursor.Call(cur) //nolint:errcheck
+			return 1
+		}
+	case wmCaptureChanged:
+		if o.drag != nil { // capture was taken away: the drag ends where it is
+			o.endDrag(now, false)
+		}
+		return 0
+	case wmLButtonUp:
+		if o.drag != nil {
+			o.endDrag(now, true)
+			return 0
+		}
 	case wmLButtonDown:
+		if o.cal == nil && !o.jokeImg.Active() && o.clickHit(lp) == HitGrip { // the grip: a drag, or a click that does nothing
+			o.beginDrag(now)
+			return 0
+		}
 		if o.jokeImg.Active() { // a click closes a joke picture
 			o.jokeImg.Close()
 			o.sync(now)
@@ -695,6 +757,7 @@ func (o *Overlay) tick(now time.Time) {
 	o.drainSay(now)
 	o.drainJoke(now)
 	o.tickJokeImage(now)
+	o.tickDrag(now)
 	o.drainWater(now)
 	o.trayTick()
 	o.updateEco(now)
@@ -703,6 +766,7 @@ func (o *Overlay) tick(now time.Time) {
 		pSetForegroundWindow.Call(o.hwnd) //nolint:errcheck
 	}
 	o.sync(now)
+	o.settleWindow(now)
 }
 
 // sync applies the presenter state: show/hide, timer rate, and redraw.
@@ -761,7 +825,8 @@ func monitorInfoOf(h uintptr) monitorInfo {
 
 func isPrimary(h uintptr) bool { return monitorInfoOf(h).Flags&monitorPrimary != 0 }
 
-// place picks the configured monitor, its DPI scale and the corner position.
+// place picks the configured monitor, its DPI scale and the work area, and
+// puts the window (at its current size) where the anchor says.
 func (o *Overlay) place() {
 	ms := monitors()
 	if len(ms) == 0 {
@@ -777,20 +842,90 @@ func (o *Overlay) place() {
 	if scale <= 0 {
 		scale = 1
 	}
+	if scale != o.scale && o.drag != nil {
+		o.cancelDrag(time.Now()) // another DPI or monitor: a drag in progress is void
+	}
+	w := monitorInfoOf(h).Work
+	o.workL, o.workT = w.Left, w.Top
+	o.workW = int(float64(w.Right-w.Left) / scale)
+	o.workH = int(float64(w.Bottom-w.Top) / scale)
+	o.anchor = Anchor{Corner: o.cfg.Corner, MarginX: o.cfg.MarginX, MarginY: o.cfg.MarginY}
+	if !o.sizeLoaded {
+		o.sizeLoaded = true
+		o.bsize = DefaultBubble
+		if o.LoadBubbleSize != nil {
+			if s, ok := ParseBubbleSize(o.LoadBubbleSize()); ok {
+				o.bsize = s
+			}
+		}
+	}
+	o.bsize = o.limits().Clamp(o.bsize)
+	if o.winW == 0 {
+		o.winW, o.winH = WindowW, WindowH
+	}
 	if scale != o.scale || o.canvas == nil {
 		o.scale = scale
-		o.canvas = NewCanvas(int(WindowW*scale), int(WindowH*scale))
 		if f, err := NewFace(fontSize * scale); err == nil {
 			o.face = f
 		}
+		o.canvas = nil
+	}
+	o.applyWindow(o.winW, o.winH)
+}
+
+// limits are the bounds of the bubble on this screen and place.
+func (o *Overlay) limits() Limits {
+	roomW, roomUp := o.anchor.Room(o.workW, o.workH)
+	return LimitsFor(o.workW, o.workH, roomW, roomUp)
+}
+
+// applyWindow gives the window the size w x h (logical px): a new canvas when
+// the size changed, and the position that keeps the character where it is.
+func (o *Overlay) applyWindow(w, h int) {
+	if o.canvas == nil || w != o.winW || h != o.winH {
+		o.winW, o.winH = w, h
+		o.canvas = NewCanvas(int(float64(w)*o.scale), int(float64(h)*o.scale))
 		o.freeDIB()
 		o.sceneText = "\x00" // force relayout
 	}
-	w := monitorInfoOf(h).Work
-	lw := int(float64(w.Right-w.Left) / scale)
-	lh := int(float64(w.Bottom-w.Top) / scale)
-	x, y := WindowPosition(o.cfg.Corner, lw, lh, o.cfg.MarginX, o.cfg.MarginY)
-	o.pos = point32{w.Left + int32(float64(x)*scale), w.Top + int32(float64(y)*scale)}
+	x, y := o.anchor.WindowOrigin(o.workW, o.workH, o.winW, o.winH)
+	x, y = max(x, 0), max(y, 0)
+	o.pos = point32{o.workL + int32(float64(x)*o.scale), o.workT + int32(float64(y)*o.scale)}
+}
+
+// curSize is the bubble size to lay out with: the dragged one while dragging.
+func (o *Overlay) curSize() BubbleSize {
+	if o.drag != nil {
+		return o.drag.Cur
+	}
+	return o.bsize
+}
+
+// exactWidth: a bubble of a size the owner chose has exactly that width; the
+// default size shrinks to its text, as before.
+func (o *Overlay) exactWidth() bool {
+	return (o.drag != nil && o.drag.Moved) || !o.bsize.IsDefault()
+}
+
+// fitWindow sizes the window for what is shown now (bubble, picture card,
+// calendar) and lets it fall back to the basic size 3 s after the last one closed.
+func (o *Overlay) fitWindow(now time.Time, txt string) {
+	needW, needH, up := 0, 0, false
+	switch {
+	case o.cal != nil:
+		o.plan.Reset() // the calendar card is made for the basic window
+	case o.jokeImg.Active():
+		needW, needH = o.jokeImg.Card().Need()
+		up = true
+	case txt != "":
+		needW, needH = BubbleNeed(txt, o.curSize(), o.exactWidth(), o.measure)
+		up = true
+	}
+	maxW, maxH := o.anchor.MaxWindow(o.workW, o.workH)
+	w, h := o.plan.Plan(now, needW, needH, up, maxW, maxH)
+	if w != o.winW || h != o.winH {
+		o.applyWindow(w, h)
+	}
 }
 
 func (o *Overlay) render(now time.Time) {
@@ -800,6 +935,7 @@ func (o *Overlay) render(now time.Time) {
 			return
 		}
 	}
+	o.fitWindow(now, o.p.BubbleText())
 	if o.jokeImg.Active() { // a joke picture replaces the character and the bubble
 		if c := o.jokeImg.Card(); c.Scale != o.scale { // the screen changed under it: drop it
 			o.jokeImg.Close()
@@ -816,7 +952,7 @@ func (o *Overlay) render(now time.Time) {
 	}
 	txt := o.p.BubbleText()
 	if txt != o.sceneText {
-		o.scene = ComputeScene(o.cfg.Corner, txt, o.measure)
+		o.scene = ComputeSceneSized(o.anchor.Right(), o.winW, o.winH, o.curSize(), o.exactWidth(), txt, o.measure)
 		o.sceneText = txt
 	}
 	motion := 0.0
@@ -826,7 +962,8 @@ func (o *Overlay) render(now time.Time) {
 	lines := WithDots(o.scene.All, o.p.Dots(now))
 	n := o.p.Revealed(now)
 	lines = RevealLines(lines, n)
-	sc := o.scene.View(lines, o.p.ScrollUp(len(lines)-MaxLines))
+	sc := o.scene.View(lines, o.p.ScrollUp(len(lines)-o.scene.RowCount()))
+	sc.GripHot = o.drag != nil || o.hover.Hit == HitGrip
 	if n == 0 {
 		sc.Bubble.W = 0 // hop first, then the answer is typed out
 	}

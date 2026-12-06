@@ -191,17 +191,17 @@ func TestOnePictureAtATime(t *testing.T) {
 	if j.Active() || j.Tick(jt0, false) {
 		t.Fatal("active at the start")
 	}
-	if j.Offer(data, 1, jt0, true) || j.Active() {
+	if j.Offer(data, 1, jt0, true, 300) || j.Active() {
 		t.Fatal("a picture taken while the character is busy")
 	}
-	if j.Offer([]byte("not a picture"), 1, jt0, false) || j.Active() {
+	if j.Offer([]byte("not a picture"), 1, jt0, false, 300) || j.Active() {
 		t.Fatal("a bad picture was taken")
 	}
-	if !j.Offer(data, 1, jt0, false) || !j.Active() || j.Card() == nil {
+	if !j.Offer(data, 1, jt0, false, 300) || !j.Active() || j.Card() == nil {
 		t.Fatal("a good picture was not taken")
 	}
 	card := j.Card()
-	if j.Offer(testPNG(10, 10), 1, jt0.Add(time.Second), false) || j.Card() != card {
+	if j.Offer(testPNG(10, 10), 1, jt0.Add(time.Second), false, 300) || j.Card() != card {
 		t.Fatal("a second picture while one is up")
 	}
 	if j.Tick(jt0.Add(9*time.Second+900*time.Millisecond), false) || !j.Active() {
@@ -214,19 +214,19 @@ func TestOnePictureAtATime(t *testing.T) {
 		t.Fatalf("memory not let go: pix=%v freed=%d", card.Pix != nil, freed)
 	}
 	// Esc closes at once
-	j.Offer(data, 1, jt0, false)
+	j.Offer(data, 1, jt0, false, 300)
 	if j.Tick(jt0.Add(time.Second), false) || !j.Tick(jt0.Add(2*time.Second), true) || j.Active() || freed != 2 {
 		t.Fatal("Esc did not close the picture")
 	}
 	// a click closes it (Close), twice is harmless
-	j.Offer(data, 1, jt0, false)
+	j.Offer(data, 1, jt0, false, 300)
 	j.Close()
 	j.Close()
 	if j.Active() || freed != 3 {
 		t.Fatalf("a click did not close it: active=%v freed=%d", j.Active(), freed)
 	}
 	// and the next one can come
-	if !j.Offer(data, 1, jt0.Add(time.Minute), false) {
+	if !j.Offer(data, 1, jt0.Add(time.Minute), false, 300) {
 		t.Fatal("no picture after the last one closed")
 	}
 	if got := j.Card().Until; !got.Equal(jt0.Add(time.Minute + 10*time.Second)) {

@@ -29,6 +29,7 @@ func Actions(i MenuInfo) []Action {
 		tray(MenuItem{ID: CmdProjects, Text: "Catat proyek editor", Checked: i.Projects}),
 		tray(MenuItem{ID: CmdDomains, Text: "Catat domain situs", Checked: i.Domains}),
 		tray(MenuItem{ID: CmdAlwaysVisible, Text: "Karakter selalu tampil", Checked: i.CharacterAlways}),
+		tray(bubbleSizeItem(i)),
 		tray(MenuItem{ID: CmdCopyToken, Text: "Salin token ekstensi browser"}),
 		both(MenuItem{ID: CmdWriteWorklog, Text: "Tulis worklog…"}),
 		both(MenuItem{ID: CmdWriteOvertime, Text: "Catat lembur…"}),
@@ -92,4 +93,13 @@ func QuickMenu(i MenuInfo) []MenuItem {
 		}
 	}
 	return items
+}
+
+// bubbleSizeItem is the tray entry for the bubble size: it shows the default,
+// or the chosen size with a click that goes back to the default.
+func bubbleSizeItem(i MenuInfo) MenuItem {
+	if i.BubbleSize == "" {
+		return MenuItem{ID: CmdBubbleSize, Text: "Ukuran bubble: bawaan", Checked: true, Grayed: true}
+	}
+	return MenuItem{ID: CmdBubbleSize, Text: "Ukuran bubble: " + i.BubbleSize + " (kembalikan ke bawaan)"}
 }

@@ -241,7 +241,7 @@ func (o *Overlay) drainJoke(now time.Time) {
 				o.place() // the picture is scaled for the screen it will be shown on
 			}
 			busy := o.charHidden || o.CharacterOff || o.cal != nil || o.p.State != Idle || o.p.Watering(now) || o.canvas == nil
-			o.jokeImg.Offer(data, o.scale, now, busy)
+			o.jokeImg.Offer(data, o.scale, now, busy, o.bsize.W)
 		default:
 			return
 		}

@@ -114,6 +114,7 @@ const (
 	CmdClipboard
 	CmdMuteWorklog
 	CmdStatus
+	CmdBubbleSize
 	CmdCharacter
 	CmdLog
 	CmdConfigDir
@@ -148,4 +149,5 @@ type MenuInfo struct {
 	FocusRunning    bool   // a focus session is running
 	GameOn          bool   // the watering game is on (Fase 12f)
 	DNDUntil        string // "HH:MM" while do-not-disturb is on, else ""
+	BubbleSize      string // "" for the default size, else "420×200"
 }

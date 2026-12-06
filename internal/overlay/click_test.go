@@ -142,8 +142,11 @@ func TestHitTest(t *testing.T) {
 	}
 	s = ComputeScene("bottom-right", "Halo, ini teks bubble", measure)
 	b := s.Bubble
-	if got := s.HitTest(b.X+5, b.Y+5); got != HitBubble {
+	if got := s.HitTest(b.X+b.W/2, b.Y+b.H/2); got != HitBubble {
 		t.Fatalf("bubble = %v", got)
+	}
+	if got := s.HitTest(s.Grip.X+1, s.Grip.Y+1); got != HitGrip {
+		t.Fatalf("grip = %v", got)
 	}
 	if got := s.HitTest(s.Char.X+s.Char.W/2, s.Char.Y+s.Char.H/2); got != HitChar {
 		t.Fatalf("the character under a bubble = %v", got)

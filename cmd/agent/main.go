@@ -284,6 +284,7 @@ func run(cfgPath string, debug, background bool) error {
 			ov.Say(j.Text, agent.JokeShowFor(j.Text))
 		}
 	}
+	ov.LoadBubbleSize, ov.SaveBubbleSize = a.BubbleSize, a.SetBubbleSize // the size stays on this laptop
 	ov.OnClickJoke = func(now time.Time) { a.JokeOnClick(now, rand.IntN) }
 	a.Power = agent.SystemPower() // the low-battery warning (Fase 12e); local only
 	a.SetBatteryLines(modeLines(log, "baterai"))

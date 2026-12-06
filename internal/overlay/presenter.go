@@ -120,6 +120,8 @@ type Presenter struct {
 	queue     []bubble
 	scrollUp  int // lines scrolled up from the bottom of a long bubble
 
+	dragging bool // the grip is being dragged: the bubble does not expire
+
 	stopped bool // the owner ended the gesture (Enter, typing, a reminder); it does not come back
 
 	history  []Turn    // the conversation so far (last MaxContext turns)
@@ -720,8 +722,30 @@ func (p *Presenter) Dismiss(now time.Time) {
 	}
 }
 
+// SetDragging is called when the owner starts or ends dragging the bubble's
+// grip. While it lasts the bubble does not expire (hideAt and the idle close
+// stand still); when it ends the timers start again with their full length.
+func (p *Presenter) SetDragging(on bool, now time.Time) {
+	p.dragging = on
+	p.hold(now)
+}
+
+// Dragging reports whether the grip is being dragged.
+func (p *Presenter) Dragging() bool { return p.dragging }
+
+// hold restarts the timers that close a bubble.
+func (p *Presenter) hold(now time.Time) {
+	p.typedAt = now
+	if !p.hideAt.IsZero() {
+		p.hideAt = now.Add(p.cur.d)
+	}
+}
+
 // Tick advances time-based transitions.
 func (p *Presenter) Tick(now time.Time) {
+	if p.dragging {
+		p.hold(now)
+	}
 	switch p.State {
 	case WorklogAsk, WorklogInput, WorklogSaving:
 		p.worklogTick(now)

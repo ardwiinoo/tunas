@@ -47,7 +47,7 @@ func TestComputeScene(t *testing.T) {
 	if short.Bubble.W >= long.Bubble.W || len(short.Lines) != 1 {
 		t.Fatalf("bubble should fit text: short=%+v long=%+v", short.Bubble, long.Bubble)
 	}
-	if long.Bubble.W > BubbleMaxW || len(long.Lines) != MaxLines || len(long.All) <= MaxLines || !long.MoreAbove || long.MoreBelow {
+	if long.Bubble.W > DefaultBubbleW || len(long.Lines) != MaxLines || len(long.All) <= MaxLines || !long.MoreAbove || long.MoreBelow {
 		t.Fatalf("long bubble = %+v lines=%d all=%d", long.Bubble, len(long.Lines), len(long.All))
 	}
 	// nothing is cut: the view shows the end, scrolling reaches the start
@@ -59,7 +59,7 @@ func TestComputeScene(t *testing.T) {
 		t.Fatalf("scrolled to the top: %+v", top)
 	}
 	for _, l := range long.All {
-		if mono(l) > BubbleMaxW-2*BubblePad-ScrollGutter {
+		if mono(l) > DefaultBubbleW-2*BubblePad-ScrollGutter {
 			t.Fatalf("line %q runs into the scroll markers", l)
 		}
 	}
