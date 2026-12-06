@@ -91,7 +91,7 @@ func slowBlink(t float64) bool {
 // drawExpressiveFace.
 func expressive(f forms.Form) bool {
 	switch f {
-	case forms.Ngantuk, forms.Semangat, forms.Kaget, forms.Ngopi:
+	case forms.Ngantuk, forms.Semangat, forms.Kaget, forms.Ngopi, forms.Diangkat:
 		return true
 	}
 	return false
@@ -176,6 +176,18 @@ func drawExpressiveFace(c *Canvas, f forms.Form, cx, cy, sc, lw float32, t float
 		c.Stroke(&b, lw*1.2, ColFace)
 		m.Ellipse(cx, my+3*sc, 3.4*sc, 4.6*sc)
 		c.Fill(&m, ColFace)
+	case forms.Diangkat: // carried: round eyes looking down, a small round mouth
+		r := 5.5 * sc
+		p.Ellipse(cx-ex, cy+ey, r, r)
+		p.Ellipse(cx+ex, cy+ey, r, r)
+		c.Fill(&p, ColBubble)
+		c.Stroke(&p, lw*1.2, ColFace)
+		var pu Path
+		pu.Ellipse(cx-ex, cy+ey+2*sc, 2.2*sc, 2.2*sc)
+		pu.Ellipse(cx+ex, cy+ey+2*sc, 2.2*sc, 2.2*sc)
+		c.Fill(&pu, ColFace)
+		m.Ellipse(cx, my+3*sc, 2.6*sc, 3.4*sc)
+		c.Fill(&m, ColFace)
 	case forms.Ngopi: // content, eyes closed: ^ ^ and a small smile
 		for _, sx := range []float32{-1, 1} {
 			p.MoveTo(cx+sx*ex-6*sc, cy+ey+2*sc)
@@ -208,6 +220,8 @@ func expressiveLeaf(f forms.Form, t float64, still bool) float64 {
 		return math.Sin(t*45) * 0.05 * math.Max(0, 1-t/0.6)
 	case forms.Ngopi:
 		return 0.5 + math.Sin(t*1.1)*0.07
+	case forms.Diangkat: // the leaf is blown up and flutters
+		return 0.15 + math.Sin(t*9)*0.2
 	}
 	return 0.5
 }
@@ -232,6 +246,8 @@ func expressiveOffset(f forms.Form, t float64, still bool) (dx, dy float64) {
 		return math.Sin(t*0.6) * 1.2, -0.8 + math.Sin(t*0.9)*0.8 - 1.5*yawnAmount(t)
 	case forms.Ngopi:
 		return 0, -0.8 + math.Sin(t*1.4)*0.8
+	case forms.Diangkat: // held up, swaying a little
+		return math.Sin(t*5) * 1.5, -4
 	}
 	return 0, 0
 }
@@ -259,6 +275,8 @@ func drawExpressiveExtras(c *Canvas, f forms.Form, cx, cy, rx, ry, sc, lw float3
 		}
 	case forms.Ngopi:
 		drawCup(c, cx+side*rx*1.2, cy+ry*0.4, side, sc, lw, t, still)
+	case forms.Diangkat:
+		drawLegs(c, cx, cy+ry, sc, lw, t, still)
 	}
 }
 
@@ -298,4 +316,32 @@ func drawCup(c *Canvas, x, y, side, sc, lw float32, t float64, still bool) {
 		steam.QuadTo(bx+3*sc*ph, y-h/2-6*sc, bx, y-h/2-10*sc)
 	}
 	c.Stroke(&steam, lw*0.9, ColLeaf)
+}
+
+// drawLegs draws two short dangling feet under the body (they swing a little).
+func drawLegs(c *Canvas, x, y, sc, lw float32, t float64, still bool) {
+	swing := float32(0)
+	if !still {
+		swing = float32(math.Sin(t*7)) * 2.5 * sc
+	}
+	var p Path
+	for i, dx := range [2]float32{-12, 12} {
+		sw := swing
+		if i == 1 {
+			sw = -swing
+		}
+		bx := x + dx*sc
+		p.MoveTo(bx, y-1*sc)
+		p.LineTo(bx+sw, y+7*sc)
+	}
+	c.Stroke(&p, lw*1.6, ColLine)
+	var f Path
+	for i, dx := range [2]float32{-12, 12} {
+		sw := swing
+		if i == 1 {
+			sw = -swing
+		}
+		f.Ellipse(x+dx*sc+sw, y+8*sc, 3.6*sc, 2.2*sc)
+	}
+	c.Fill(&f, ColLine)
 }

@@ -115,6 +115,14 @@ const (
 	CmdMuteWorklog
 	CmdStatus
 	CmdBubbleSize
+	CmdPosBR
+	CmdPosBL
+	CmdPosTR
+	CmdPosTL
+	CmdPosBC
+	CmdMonitorNext
+	CmdMoveKeys
+	CmdPosReset
 	CmdCharacter
 	CmdLog
 	CmdConfigDir
@@ -128,6 +136,7 @@ type MenuItem struct {
 	Checked bool
 	Grayed  bool
 	Sep     bool
+	Sub     []MenuItem // a submenu (Text is its title; ID is not used)
 }
 
 // MenuInfo is what the menu shows, read when it opens.

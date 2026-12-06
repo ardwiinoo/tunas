@@ -30,6 +30,7 @@ type Anim struct {
 	Progress float64 // a focus session: how far it is in (0,1], 0 = none (a small bar under the character)
 	Stage    int     // the growth stage 1..6 of the watering game (0 = the plain Tunas look)
 	Water    float64 // the watering animation: progress in (0,1), 0 = none
+	Bounce   float64 // the small bounce after the character was put down: progress in (0,1), 0 = none
 }
 
 // Palette from PRD 11.1 (premultiplied RGBA).
@@ -66,6 +67,9 @@ func (Procedural) DrawCharacter(c *Canvas, f forms.Form, r Rect, a Anim, s float
 	if stage <= 0 || stage > StageFlowering {
 		stage = StageTunas
 	}
+	if f == forms.Diangkat {
+		size *= 0.86 // carried: a little smaller, so that the feet fit in the box
+	}
 	size *= stageScale(stage)
 	sc := float32(s * size)
 	lw := float32(1.5 * s)
@@ -83,6 +87,9 @@ func (Procedural) DrawCharacter(c *Canvas, f forms.Form, r Rect, a Anim, s float
 		dx, dy := expressiveOffset(f, t, a.Still)
 		cx += float32(dx * s)
 		cy += float32(dy * s)
+	}
+	if a.Bounce > 0 && !a.Still { // put down: two small bounces that die out
+		cy -= float32(math.Abs(math.Sin(a.Bounce*math.Pi*2)) * 7 * (1 - a.Bounce) * s)
 	}
 	if a.Hop > 0 && !a.Still { // one small hop on success
 		cy -= float32(math.Sin(a.Hop*math.Pi) * 9 * s)
@@ -378,7 +385,11 @@ func drawFace(c *Canvas, f forms.Form, phase int, cx, cy, sc, lw float32, t, mot
 }
 
 // DrawBubble draws a rounded speech bubble whose tail points down at tailX.
-func DrawBubble(c *Canvas, b Rect, tailX, s float64) {
+func DrawBubble(c *Canvas, b Rect, tailX, s float64) { DrawBubbleDir(c, b, tailX, s, false) }
+
+// DrawBubbleDir draws the bubble with its tail below it (pointing down at the character
+// under it) or, for a bubble below the character (below=true), above it pointing up.
+func DrawBubbleDir(c *Canvas, b Rect, tailX, s float64, below bool) {
 	x, y, w, h := float32(b.X*s), float32(b.Y*s), float32(b.W*s), float32(b.H*s)
 	r := float32(BubbleRadius * s)
 	k := r * (1 - kappa)
@@ -388,13 +399,20 @@ func DrawBubble(c *Canvas, b Rect, tailX, s float64) {
 
 	var p Path
 	p.MoveTo(x+r, y)
+	if below { // the tail is on the top edge, pointing up
+		p.LineTo(tx-tw, y)
+		p.LineTo(tx+tw*0.2, y-th)
+		p.LineTo(tx+tw, y)
+	}
 	p.LineTo(x+w-r, y)
 	p.CubicTo(x+w-k, y, x+w, y+k, x+w, y+r)
 	p.LineTo(x+w, y+h-r)
 	p.CubicTo(x+w, y+h-k, x+w-k, y+h, x+w-r, y+h)
-	p.LineTo(tx+tw, y+h)
-	p.LineTo(tx+tw*0.2, y+h+th)
-	p.LineTo(tx-tw, y+h)
+	if !below { // the tail is on the bottom edge, pointing down
+		p.LineTo(tx+tw, y+h)
+		p.LineTo(tx+tw*0.2, y+h+th)
+		p.LineTo(tx-tw, y+h)
+	}
 	p.LineTo(x+r, y+h)
 	p.CubicTo(x+k, y+h, x, y+h-k, x, y+h-r)
 	p.LineTo(x, y+r)
@@ -412,9 +430,9 @@ func Frame(c *Canvas, r Renderer, sc Scene, f forms.Form, face font.Face, a Anim
 		DrawProgress(c, sc.Char, a.Progress, s)
 	}
 	if sc.Bubble.W > 0 {
-		DrawBubble(c, sc.Bubble, sc.TailX, s)
+		DrawBubbleDir(c, sc.Bubble, sc.TailX, s, sc.Below)
 		if sc.Grip.W > 0 {
-			DrawGrip(c, sc.Grip, sc.Right, sc.GripHot, s)
+			DrawGrip(c, sc.Grip, sc.Right, sc.Below, sc.GripHot, s)
 		}
 		for i, line := range sc.Lines {
 			c.Text(face, line, (sc.Bubble.X+BubblePad)*s, (sc.Bubble.Y+BubblePad+float64(i)*LineHeight+1)*s, ColBubbleInk)

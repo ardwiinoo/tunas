@@ -38,6 +38,7 @@ const (
 	Sedih      Form = "sedih"
 	Bicara     Form = "bicara"      // talking: shown while an answer is typed out
 	BicaraCari Form = "bicara_cari" // talking with a magnifier: the answer came from a web search
+	Diangkat   Form = "diangkat"    // being carried: the feet dangle, the eyes are wide (Fase 19, while the owner drags the character)
 )
 
 // Valid reports whether f is a known form.

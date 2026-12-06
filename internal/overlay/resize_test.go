@@ -723,7 +723,7 @@ func TestGripAddsFewAllocations(t *testing.T) {
 	c := NewCanvas(WindowW, WindowH)
 	g := Rect{X: 10, Y: 10, W: GripSize, H: GripSize}
 	for _, right := range []bool{true, false} {
-		n := testing.AllocsPerRun(50, func() { DrawGrip(c, g, right, false, 1) })
+		n := testing.AllocsPerRun(50, func() { DrawGrip(c, g, right, false, false, 1) })
 		if n > 20 { // a path and its stroke, only while a bubble is up
 			t.Errorf("the grip allocates %v times a frame", n)
 		}

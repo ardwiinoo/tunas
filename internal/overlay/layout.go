@@ -90,6 +90,7 @@ type Scene struct {
 	MoreBelow bool     // lines hidden below (draw ↓)
 	TailX     float64  // x of the tail tip (points at the character)
 	Right     bool     // character on the right side of the window
+	Below     bool     // the bubble is below the character (Fase 19): the tail points up
 }
 
 // ScrollGutter is the space kept at the right of a scrollable bubble for
@@ -163,33 +164,65 @@ func BubbleNeed(text string, sz BubbleSize, exact bool, measure func(string) flo
 	return int(l.w+0.999) + 8, int(CharH + TailH + 4 + l.h + 0.999)
 }
 
+// Layout says where the character is in the window and on which side the bubble goes.
+type Layout struct {
+	WinW, WinH int
+	Char       Rect // the character's box in the window
+	Right      bool // the bubble reaches out to the left of the character (it is on the right side of the screen)
+	Below      bool // the bubble is below the character
+}
+
+// CornerLayout is the layout of a character at the bottom corner of a window.
+func CornerLayout(right bool, winW, winH int) Layout {
+	return Layout{WinW: winW, WinH: winH, Char: charInWindow(right, winW, winH), Right: right}
+}
+
 // ComputeSceneSized places the character at the bottom of a window of winW x
 // winH (right or left) and the bubble above it, for the bubble size sz.
 func ComputeSceneSized(right bool, winW, winH int, sz BubbleSize, exact bool, text string, measure func(string) float64) Scene {
-	s := Scene{Right: right, Rows: sz.Rows(), Char: charInWindow(right, winW, winH)}
+	return ComputeSceneLaid(CornerLayout(right, winW, winH), sz, exact, text, measure)
+}
+
+// ComputeSceneLaid is the scene for any layout: the bubble above the character
+// (right aligned with it for a character on the right, left aligned for one on the
+// left) or below it, and always inside the window.
+func ComputeSceneLaid(l Layout, sz BubbleSize, exact bool, text string, measure func(string) float64) Scene {
+	s := Scene{Right: l.Right, Below: l.Below, Rows: sz.Rows(), Char: l.Char}
 	if text == "" {
 		return s
 	}
-	l := layoutBubble(text, sz, exact, measure)
-	bx := s.Char.X + s.Char.W - l.w // right-aligned with the character
-	if !right {
+	bl := layoutBubble(text, sz, exact, measure)
+	bx := s.Char.X + s.Char.W - bl.w // right-aligned with the character
+	if !l.Right {
 		bx = s.Char.X
 	}
-	by := s.Char.Y - TailH - l.h - 4 // clear of the upright leaf
-	s.Bubble = Rect{X: bx, Y: max(by, 0), W: l.w, H: l.h}
-	s.Grip = gripRect(s.Bubble, right)
-	s.All = l.lines
+	bx = max(min(bx, float64(l.WinW)-bl.w), 0)
+	var by float64
+	if l.Below {
+		by = s.Char.Y + s.Char.H + TailH + 4
+	} else {
+		by = max(s.Char.Y-TailH-bl.h-4, 0) // clear of the upright leaf
+	}
+	s.Bubble = Rect{X: bx, Y: by, W: bl.w, H: bl.h}
+	s.Grip = gripRectAt(s.Bubble, l.Right, l.Below)
+	s.All = bl.lines
 	s.TailX = s.Char.X + s.Char.W/2
-	return s.View(l.lines, 0)
+	return s.View(bl.lines, 0)
 }
 
-// gripRect is the grip's box: at the top corner of the bubble that is farthest from the character.
-func gripRect(b Rect, right bool) Rect {
+// gripRectAt is the grip's box: at the outer corner of the bubble that is farthest from
+// the character: the top one for a bubble above the character, the bottom one for a
+// bubble below it (so that the corner follows the cursor when the bubble grows).
+func gripRectAt(b Rect, right, below bool) Rect {
 	x := b.X + b.W - gripInset - GripSize
 	if right {
 		x = b.X + gripInset
 	}
-	return Rect{X: x, Y: b.Y + gripInset, W: GripSize, H: GripSize}
+	y := b.Y + gripInset
+	if below {
+		y = b.Y + b.H - gripInset - GripSize
+	}
+	return Rect{X: x, Y: y, W: GripSize, H: GripSize}
 }
 
 // ComputeScene places the character at the bottom of the basic window (right or

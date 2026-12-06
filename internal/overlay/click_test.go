@@ -157,9 +157,26 @@ func TestHitTest(t *testing.T) {
 	}
 }
 
+// flattenMenu lists the items of a menu with the items of its submenus in their place.
+func flattenMenu(items []MenuItem) []MenuItem {
+	var out []MenuItem
+	for _, it := range items {
+		if len(it.Sub) > 0 {
+			out = append(out, flattenMenu(it.Sub)...)
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
 func texts(items []MenuItem) []string {
 	var out []string
 	for _, it := range items {
+		if len(it.Sub) > 0 { // a submenu: its items count in their place
+			out = append(out, texts(it.Sub)...)
+			continue
+		}
 		out = append(out, it.Text)
 	}
 	return out
@@ -167,7 +184,7 @@ func texts(items []MenuItem) []string {
 
 func TestQuickMenuAndTrayShareOneActionList(t *testing.T) {
 	info := MenuInfo{Status: "Tunas", CharacterShown: true}
-	quick, tray := QuickMenu(info), TrayMenu(info)
+	quick, tray := QuickMenu(info), flattenMenu(TrayMenu(info)) // the items of a submenu count in their place
 	// every quick entry is in the tray menu, same text, same order
 	ti := 0
 	for _, q := range quick {
@@ -186,7 +203,7 @@ func TestQuickMenuAndTrayShareOneActionList(t *testing.T) {
 			t.Errorf("quick item %q (%d) is missing or out of order in the tray menu", q.Text, q.ID)
 		}
 	}
-	want := "Tulis worklog…|Catat lembur…|Kalender worklog…|Status…|Jangan ganggu 30 menit|Sembunyikan karakter"
+	want := "Tulis worklog…|Catat lembur…|Kalender worklog…|Status…|Pindahkan dengan keyboard…|Jangan ganggu 30 menit|Sembunyikan karakter"
 	if got := strings.Join(texts(quick), "|"); got != want {
 		t.Fatalf("quick menu = %s, want %s", got, want)
 	}

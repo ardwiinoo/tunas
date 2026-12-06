@@ -37,6 +37,8 @@ func Actions(i MenuInfo) []Action {
 		tray(MenuItem{ID: CmdClipboard, Text: "Tulis worklog dari clipboard"}),
 		tray(MenuItem{ID: CmdMuteWorklog, Text: "Senyapkan worklog hari ini"}),
 		both(MenuItem{ID: CmdStatus, Text: "Status…"}),
+		Action{MenuItem: MenuItem{ID: CmdMoveKeys, Text: "Pindahkan dengan keyboard…"}, Quick: true},
+		tray(MenuItem{Text: "Posisi", Sub: positionItems()}),
 	}
 	if i.GameOn {
 		out = append(out, both(MenuItem{ID: CmdWater, Text: "Siram"}))
@@ -102,4 +104,20 @@ func bubbleSizeItem(i MenuInfo) MenuItem {
 		return MenuItem{ID: CmdBubbleSize, Text: "Ukuran bubble: bawaan", Checked: true, Grayed: true}
 	}
 	return MenuItem{ID: CmdBubbleSize, Text: "Ukuran bubble: " + i.BubbleSize + " (kembalikan ke bawaan)"}
+}
+
+// positionItems is the submenu "Posisi" of the tray menu (Fase 19): the corners, the
+// middle of the bottom, the next monitor, the keyboard mode and the way back to the default.
+func positionItems() []MenuItem {
+	return []MenuItem{
+		{ID: CmdPosBR, Text: "Kanan bawah"},
+		{ID: CmdPosBL, Text: "Kiri bawah"},
+		{ID: CmdPosTR, Text: "Kanan atas"},
+		{ID: CmdPosTL, Text: "Kiri atas"},
+		{ID: CmdPosBC, Text: "Tengah bawah"},
+		{Sep: true},
+		{ID: CmdMonitorNext, Text: "Monitor berikutnya"},
+		{ID: CmdMoveKeys, Text: "Pindahkan dengan keyboard…"},
+		{ID: CmdPosReset, Text: "Kembalikan ke bawaan"},
+	}
 }

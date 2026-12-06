@@ -49,6 +49,7 @@ const (
 	mfGrayed     = 0x1
 	mfChecked    = 0x8
 	mfSeparator  = 0x800
+	mfPopup      = 0x10
 	tpmReturnCmd = 0x0100
 	tpmRightBtn  = 0x0002
 	tpmNoNotify  = 0x0080
@@ -189,20 +190,7 @@ func (o *Overlay) runMenu(items []MenuItem, info MenuInfo) {
 		return
 	}
 	defer pDestroyMenu.Call(m) //nolint:errcheck
-	for _, it := range items {
-		flags := uintptr(mfString)
-		switch {
-		case it.Sep:
-			flags = mfSeparator
-		case it.Grayed:
-			flags |= mfGrayed
-		}
-		if it.Checked {
-			flags |= mfChecked
-		}
-		t, _ := windows.UTF16PtrFromString(it.Text)
-		pAppendMenuW.Call(m, flags, uintptr(it.ID), uintptr(unsafe.Pointer(t))) //nolint:errcheck
-	}
+	o.appendItems(m, items)
 
 	var pt point32
 	pGetCursorPos.Call(uintptr(unsafe.Pointer(&pt))) //nolint:errcheck
@@ -212,6 +200,34 @@ func (o *Overlay) runMenu(items []MenuItem, info MenuInfo) {
 		uintptr(pt.X), uintptr(pt.Y), 0, o.hwnd, 0)
 	pPostMessageW.Call(o.hwnd, wmNull, 0, 0) //nolint:errcheck
 	o.trayCommand(int(cmd), info)
+}
+
+// appendItems adds the items to a popup menu; a submenu is a popup of its own (it is
+// destroyed with the menu that holds it).
+func (o *Overlay) appendItems(m uintptr, items []MenuItem) {
+	for _, it := range items {
+		flags := uintptr(mfString)
+		id := uintptr(it.ID)
+		switch {
+		case it.Sep:
+			flags = mfSeparator
+		case it.Grayed:
+			flags |= mfGrayed
+		}
+		if it.Checked {
+			flags |= mfChecked
+		}
+		if len(it.Sub) > 0 {
+			sub, _, _ := pCreatePopupMenu.Call()
+			if sub == 0 {
+				continue
+			}
+			o.appendItems(sub, it.Sub)
+			flags, id = mfString|mfPopup, sub
+		}
+		t, _ := windows.UTF16PtrFromString(it.Text)
+		pAppendMenuW.Call(m, flags, id, uintptr(unsafe.Pointer(t))) //nolint:errcheck
+	}
 }
 
 func (o *Overlay) trayCommand(cmd int, info MenuInfo) {
@@ -294,6 +310,22 @@ func (o *Overlay) trayCommand(cmd int, info MenuInfo) {
 		pSetForegroundWindow.Call(o.hwnd) //nolint:errcheck
 	case CmdBubbleSize:
 		o.resetSize(now)
+	case CmdPosBR:
+		o.setCorner(PosBottomRight, now)
+	case CmdPosBL:
+		o.setCorner(PosBottomLeft, now)
+	case CmdPosTR:
+		o.setCorner(PosTopRight, now)
+	case CmdPosTL:
+		o.setCorner(PosTopLeft, now)
+	case CmdPosBC:
+		o.setCorner(PosBottomCenter, now)
+	case CmdMonitorNext:
+		o.nextMonitor(now)
+	case CmdMoveKeys:
+		o.beginKeyMove(now)
+	case CmdPosReset:
+		o.resetPos(now)
 	case CmdCharacter:
 		o.charHidden = !o.charHidden
 		o.saveState()
