@@ -435,8 +435,9 @@ func Frame(c *Canvas, r Renderer, sc Scene, f forms.Form, face font.Face, a Anim
 			DrawGrip(c, sc.Grip, sc.Right, sc.Below, sc.GripHot, s)
 		}
 		for i, line := range sc.Lines {
-			c.Text(face, line, (sc.Bubble.X+BubblePad)*s, (sc.Bubble.Y+BubblePad+float64(i)*LineHeight+1)*s, ColBubbleInk)
+			c.Text(face, line, (sc.Bubble.X+BubblePad)*s, (sc.Bubble.Y+BubblePad+sc.TextTop+float64(i)*LineHeight+1)*s, ColBubbleInk)
 		}
+		DrawDots(c, sc.Dots, s)
 		// scroll markers in the right gutter (↑/↓, PageUp/PageDown or the wheel)
 		mx := (sc.Bubble.X + sc.Bubble.W - BubblePad - ScrollGutter + 4) * s
 		if sc.MoreAbove {

@@ -41,7 +41,7 @@ type Overlay struct {
 }
 
 // Configure does nothing.
-func (*Overlay) Configure(time.Duration, time.Duration, bool, LoadingLines) {}
+func (*Overlay) Configure(time.Duration, time.Duration, bool, LoadingLines, LoadingStyle) {}
 
 // ConfigureSpeech does nothing.
 func (*Overlay) ConfigureSpeech(time.Duration, time.Duration, time.Duration) {}

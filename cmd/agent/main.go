@@ -262,7 +262,7 @@ func run(cfgPath string, debug, background bool) error {
 	ov.CharacterOff = !cfg.Overlay.Enabled
 	a.OverlayState = ov.State
 	ov.Configure(time.Duration(cfg.Loading.SlowAfterSeconds)*time.Second,
-		time.Duration(cfg.Loading.VerySlowAfterSeconds)*time.Second, cfg.Animations, loadingLines(log))
+		time.Duration(cfg.Loading.VerySlowAfterSeconds)*time.Second, cfg.Animations, loadingLines(log), overlay.LoadingStyle(cfg.Loading.Style))
 	ov.SetIdleClose(time.Duration(cfg.Bubble.IdleCloseSeconds) * time.Second)
 	ov.ConfigureSpeech(time.Duration(cfg.Speech.MsPerChar)*time.Millisecond,
 		time.Duration(cfg.Speech.MinSeconds*float64(time.Second)), time.Duration(cfg.Speech.MaxSeconds*float64(time.Second)))

@@ -101,6 +101,19 @@ forms:
 	}
 }
 
+func TestLoadingStyle(t *testing.T) {
+	c, err := ParseAgent([]byte(""))
+	if err != nil || c.Loading.Style != "dots" {
+		t.Fatalf("default style: %q %v", c.Loading.Style, err)
+	}
+	for _, st := range []string{"dots", "text", "both"} {
+		c, err = ParseAgent([]byte("loading: {style: " + st + "}"))
+		if err != nil || c.Loading.Style != st || c.Loading.SlowAfterSeconds != 3 {
+			t.Errorf("%s: %+v %v", st, c.Loading, err)
+		}
+	}
+}
+
 func TestParseAgentRejects(t *testing.T) {
 	cases := map[string]string{
 		"titles":   "store_titles: true",
@@ -109,6 +122,8 @@ func TestParseAgentRejects(t *testing.T) {
 		"interval": "sample_interval_seconds: 0",
 		"loading":  "loading: {slow_after_seconds: 8, very_slow_after_seconds: 3}",
 		"loading0": "loading: {slow_after_seconds: 0}",
+		"style":    "loading: {style: titik}",
+		"style2":   "loading: {style: \"\"}",
 		"bubble":   "bubble: {idle_close_seconds: 5}",
 		"speech1":  "speech: {ms_per_char: 1}",
 		"speech2":  "speech: {min_seconds: 9, max_seconds: 3}",

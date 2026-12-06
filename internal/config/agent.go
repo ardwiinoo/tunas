@@ -114,8 +114,9 @@ type AgentBubble struct {
 
 // AgentLoading sets when the bubble's waiting texts change.
 type AgentLoading struct {
-	SlowAfterSeconds     int `yaml:"slow_after_seconds"`      // "mikir" → "mikir lama"
-	VerySlowAfterSeconds int `yaml:"very_slow_after_seconds"` // → "sangat lama" (Esc to cancel)
+	SlowAfterSeconds     int    `yaml:"slow_after_seconds"`      // "mikir" → "mikir lama"
+	VerySlowAfterSeconds int    `yaml:"very_slow_after_seconds"` // → "sangat lama" (Esc to cancel)
+	Style                string `yaml:"style"`                   // dots (default), text (the sentences, as before) or both
 }
 
 // AgentForms holds form state-machine thresholds.
@@ -187,7 +188,7 @@ func DefaultAgent() *Agent {
 			NgopiMinutes:            5,
 		},
 		Overlay:    AgentOverlay{Enabled: true, Corner: "bottom-right", MarginX: 24, MarginY: 24},
-		Loading:    AgentLoading{SlowAfterSeconds: 3, VerySlowAfterSeconds: 8},
+		Loading:    AgentLoading{SlowAfterSeconds: 3, VerySlowAfterSeconds: 8, Style: "dots"},
 		Animations: true,
 		Bubble:     AgentBubble{IdleCloseSeconds: 60},
 		Speech:     AgentSpeech{MsPerChar: 40, MinSeconds: 2, MaxSeconds: 8},
@@ -292,6 +293,11 @@ func (c *Agent) Validate() error {
 	}
 	if l := c.Loading; l.SlowAfterSeconds < 1 || l.VerySlowAfterSeconds <= l.SlowAfterSeconds || l.VerySlowAfterSeconds > 30 {
 		errs = append(errs, errors.New("loading: need 1 <= slow_after_seconds < very_slow_after_seconds <= 30"))
+	}
+	switch c.Loading.Style {
+	case "dots", "text", "both":
+	default:
+		errs = append(errs, fmt.Errorf("loading.style %q invalid (use dots, text or both)", c.Loading.Style))
 	}
 	if sp := c.Speech; sp.MsPerChar < 5 || sp.MsPerChar > 500 || sp.MinSeconds <= 0 || sp.MaxSeconds < sp.MinSeconds || sp.MaxSeconds > 30 {
 		errs = append(errs, errors.New("speech: need 5 <= ms_per_char <= 500 and 0 < min_seconds <= max_seconds <= 30"))

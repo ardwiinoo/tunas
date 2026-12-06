@@ -284,6 +284,7 @@ type Overlay struct {
 	choiceWait   []pendingChoice // questions the bubble was too busy for, retried until they expire
 	chatCh       chan string     // texts to open the chat box with
 	lastIdleDraw time.Time       // when the lone idle character was last drawn
+	lastWait     State           // the waiting phase drawn last (the still circles are redrawn only when it changes)
 	// Eco says that animations should rest (full screen, locked screen,
 	// battery saver); set by the agent, nil = never. eco is its last answer.
 	Eco        func() bool
@@ -333,8 +334,8 @@ func New(cfg config.AgentOverlay, chat ChatAPI, log *slog.Logger) (*Overlay, err
 
 // Configure sets the loading behaviour (call before Run). Without
 // animations the window redraws at the hidden rate even when visible.
-func (o *Overlay) Configure(slowAfter, verySlowAfter time.Duration, animations bool, lines LoadingLines) {
-	o.p.SlowAfter, o.p.VerySlowAfter, o.p.NoAnimations, o.p.Lines = slowAfter, verySlowAfter, !animations, lines
+func (o *Overlay) Configure(slowAfter, verySlowAfter time.Duration, animations bool, lines LoadingLines, style LoadingStyle) {
+	o.p.SlowAfter, o.p.VerySlowAfter, o.p.NoAnimations, o.p.Lines, o.p.Style = slowAfter, verySlowAfter, !animations, lines, style
 	if !animations {
 		o.visibleMs = hiddenTick
 	}
@@ -845,6 +846,12 @@ func (o *Overlay) sync(now time.Time) {
 			o.render(now)
 			return
 		}
+		if o.p.WaitFrameSkipped(now, o.lastIdleDraw, o.lastWait, o.p.NoAnimations || o.eco) {
+			return
+		}
+		if o.p.Circles() {
+			o.lastIdleDraw = now
+		}
 		if o.idleFrameSkipped(now) {
 			return
 		}
@@ -973,13 +980,16 @@ func (o *Overlay) exactWidth() bool {
 
 // fitWindow sizes the window for what is shown now (bubble, picture card,
 // calendar) and lets it fall back to the basic size 3 s after the last one closed.
-func (o *Overlay) fitWindow(now time.Time, txt string) {
+func (o *Overlay) fitWindow(now time.Time, txt string, compact bool) {
 	needW, needH, up := 0, 0, false
 	switch {
 	case o.cal != nil:
 		o.plan.Reset() // the calendar card is made for the basic window
 	case o.jokeImg.Active():
 		needW, needH = o.jokeImg.Card().Need()
+		up = true
+	case compact: // only the circles: its own small size, not the one the owner chose
+		needW, needH = CompactNeed(txt, o.measure)
 		up = true
 	case txt != "":
 		needW, needH = BubbleNeed(txt, o.curSize(), o.exactWidth(), o.measure)
@@ -1004,7 +1014,8 @@ func (o *Overlay) render(now time.Time) {
 			return
 		}
 	}
-	o.fitWindow(now, o.p.BubbleText())
+	txt, compact := o.p.WaitLayout()
+	o.fitWindow(now, txt, compact)
 	if o.jokeImg.Active() { // a joke picture replaces the character and the bubble
 		if c := o.jokeImg.Card(); c.Scale != o.scale { // the screen changed under it: drop it
 			o.jokeImg.Close()
@@ -1019,19 +1030,34 @@ func (o *Overlay) render(now time.Time) {
 		o.present()
 		return
 	}
-	txt := o.p.BubbleText()
-	if txt != o.sceneText {
-		o.scene = ComputeSceneLaid(Layout{WinW: o.winW, WinH: o.winH, Char: o.charIn, Right: o.anchor.Right(), Below: o.below}, o.curSize(), o.exactWidth(), txt, o.measure)
-		o.sceneText = txt
+	key := txt
+	if compact {
+		key = "" + txt
+	}
+	if key != o.sceneText {
+		lay := Layout{WinW: o.winW, WinH: o.winH, Char: o.charIn, Right: o.anchor.Right(), Below: o.below}
+		if compact {
+			o.scene = ComputeSceneCompact(lay, txt, o.measure)
+		} else {
+			o.scene = ComputeSceneLaid(lay, o.curSize(), o.exactWidth(), txt, o.measure)
+		}
+		o.sceneText = key
 	}
 	motion := 0.0
 	if d := now.Sub(o.motionAt).Seconds(); d < 1 {
 		motion = 1 - d
 	}
-	lines := WithDots(o.scene.All, o.p.Dots(now))
+	lines := WithDots(o.scene.All, o.p.TextDots(now))
 	n := o.p.Revealed(now)
 	lines = RevealLines(lines, n)
 	sc := o.scene.View(lines, o.p.ScrollUp(len(lines)-o.scene.RowCount()))
+	if !compact && o.p.Circles() {
+		sc = sc.WithCirclesRow()
+	}
+	if sc.Dots.On {
+		sc.Dots.Still, sc.Dots.T = o.p.NoAnimations || o.eco, o.p.WaitingFor(now)
+	}
+	o.lastWait = o.p.State
 	sc.GripHot = o.drag != nil || o.hover.Hit == HitGrip
 	if n == 0 {
 		sc.Bubble.W = 0 // hop first, then the answer is typed out
