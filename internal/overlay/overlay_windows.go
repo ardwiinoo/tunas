@@ -51,6 +51,7 @@ var (
 	pUnregisterHotKey    = user32.NewProc("UnregisterHotKey")
 	pSetForegroundWindow = user32.NewProc("SetForegroundWindow")
 	pGetAsyncKeyState    = user32.NewProc("GetAsyncKeyState")
+	pGetKeyState         = user32.NewProc("GetKeyState")
 	pSetCapture          = user32.NewProc("SetCapture")
 	pReleaseCapture      = user32.NewProc("ReleaseCapture")
 	pSetCursor           = user32.NewProc("SetCursor")
@@ -96,6 +97,12 @@ const (
 	vkNext           = 0x22
 	vkUp             = 0x26
 	vkEscape         = 0x1B
+	vkHome           = 0x24
+	vkReturn         = 0x0D
+	vkShift          = 0x10
+	vkControl        = 0x11
+	wmDisplayChange  = 0x007E
+	wmDpiChanged     = 0x02E0
 	vkDown           = 0x28
 	wmTimer          = 0x0113
 	wmHotkey         = 0x0312
@@ -135,11 +142,14 @@ type point32 struct{ X, Y int32 }
 type size32 struct{ CX, CY int32 }
 type rect32 struct{ Left, Top, Right, Bottom int32 }
 
+// monitorInfo is MONITORINFOEXW: the device name tells a monitor from another one
+// (an index changes when a monitor is unplugged).
 type monitorInfo struct {
 	Size    uint32
 	Monitor rect32
 	Work    rect32
 	Flags   uint32
+	Device  [32]uint16
 }
 
 type bitmapInfoHeader struct {
@@ -247,6 +257,21 @@ type Overlay struct {
 	// LoadBubbleSize and SaveBubbleSize keep the size in the agent's buffer (not on the server).
 	LoadBubbleSize func() string
 	SaveBubbleSize func(string)
+
+	// Fase 19: where the owner put the character
+	LoadCharPos func() string // the saved position ("" = none)
+	SaveCharPos func(string)  // "" clears it
+	charPos     *CharPos      // nil = the corner of overlay.corner
+	posLoaded   bool
+	usePos      bool      // the monitor of charPos exists: the position counts
+	monName     string    // the device name of the monitor the window is on
+	below       bool      // the bubble is below the character
+	charIn      Rect      // the character's box in the window
+	gate        Gate      // one drag at a time: the grip or the character
+	mdrag       *CharDrag // the character is being dragged
+	posBefore   *CharPos  // the position before the drag (Esc goes back to it)
+	pressTaken  bool      // the press on the character answered a choice bubble: it is no click later
+	keyMove     *KeyMove  // the keyboard mode
 	// WaterFn waters Tunas (the agent); nil = no game.
 	WaterFn func()
 
@@ -425,6 +450,11 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 	case wmTimer:
 		o.tick(now)
 		return 0
+	case wmDisplayChange, wmDpiChanged: // a screen changed: the character goes where its saved position says
+		o.place()
+		o.sceneText = "\x00"
+		o.sync(now)
+		return 0
 	case wmHotkey:
 		if o.jokeImg.Active() { // the hotkey closes a joke picture
 			o.jokeImg.Close()
@@ -449,6 +479,10 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		o.onChar(uint16(wp), now)
 		return 0
 	case wmKeyDown:
+		if o.keyMove != nil { // the keyboard mode of moving the character
+			o.moveKeyDown(wp, now)
+			return 0
+		}
 		if o.cal != nil {
 			o.calKeyDown(wp, now)
 			return 0
@@ -494,10 +528,17 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		if o.drag != nil { // capture was taken away: the drag ends where it is
 			o.endDrag(now, false)
 		}
+		if o.mdrag != nil {
+			o.endMove(now, false)
+		}
 		return 0
 	case wmLButtonUp:
 		if o.drag != nil {
 			o.endDrag(now, true)
+			return 0
+		}
+		if o.mdrag != nil { // the press on the character ends: a drag, or a click (the reaction comes now)
+			o.endMove(now, true)
 			return 0
 		}
 	case wmLButtonDown:
@@ -513,15 +554,17 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		if o.cal != nil {
 			return 0 // the card is closed with Esc or the hotkey, not by a stray click
 		}
-		if o.p.FocusWorklog(now) || o.p.FocusTegur(now) || o.p.FocusChoice(now) { // a click answers the worklog or nudge bubble: keys work now
+		taken := o.p.FocusWorklog(now) || o.p.FocusTegur(now) || o.p.FocusChoice(now) // a click answers the worklog or nudge bubble: keys work now
+		if taken {
 			pSetForegroundWindow.Call(hwnd) //nolint:errcheck
-		} else {
+		}
+		if hit := o.clickHit(lp); hit == HitChar && o.canDragChar() && o.gate.Begin(DragMove) {
+			o.beginMove(now, taken) // a drag, or a click: which one is known when the button goes up
+			return 0
+		}
+		if !taken {
 			if o.clickHit(lp) == HitChar && o.p.CanReact() {
-				if o.petOn.Load() && o.WaterFn != nil { // the watering game: a click waters Tunas
-					o.WaterFn()
-				} else {
-					o.reactToClick(now)
-				}
+				o.charClick(now)
 			} else {
 				o.p.Dismiss(now)
 			}
@@ -534,7 +577,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		}
 		return 0
 	case wmMouseActivate:
-		if !o.p.KeysWanted() && o.cal == nil {
+		if !o.p.KeysWanted() && o.cal == nil && o.keyMove == nil {
 			return maNoActivate // clicking Tunas must not steal focus
 		}
 	case wmTray:
@@ -758,6 +801,7 @@ func (o *Overlay) tick(now time.Time) {
 	o.drainJoke(now)
 	o.tickJokeImage(now)
 	o.tickDrag(now)
+	o.tickMove(now)
 	o.p.SetHover(o.hover.OnBubble())
 	o.drainWater(now)
 	o.trayTick()
@@ -772,7 +816,7 @@ func (o *Overlay) tick(now time.Time) {
 
 // sync applies the presenter state: show/hide, timer rate, and redraw.
 func (o *Overlay) sync(now time.Time) {
-	want := o.p.Visible() || o.cal != nil || o.jokeImg.Active() || o.idleCharacter()
+	want := o.p.Visible() || o.cal != nil || o.jokeImg.Active() || o.idleCharacter() || o.keyMove != nil || o.mdrag != nil
 	if want != o.shown {
 		o.shown = want
 		o.visible.Store(o.shown)
@@ -837,6 +881,18 @@ func (o *Overlay) place() {
 	if o.cfg.Monitor > 0 && o.cfg.Monitor < len(ms) {
 		h = ms[o.cfg.Monitor]
 	}
+	o.loadPos()
+	o.usePos = false
+	if o.charPos != nil { // the monitor the owner chose, if it is still there (else the default corner)
+		names := make([]string, len(ms))
+		for i, m := range ms {
+			names[i] = monitorName(m)
+		}
+		if i := FindMonitor(names, o.charPos.Monitor); i >= 0 {
+			h, o.usePos = ms[i], true
+		}
+	}
+	o.monName = monitorName(h)
 	var dx, dy uint32 = 96, 96
 	pGetDpiForMonitor.Call(h, 0, uintptr(unsafe.Pointer(&dx)), uintptr(unsafe.Pointer(&dy))) //nolint:errcheck
 	scale := float64(dx) / 96
@@ -846,11 +902,14 @@ func (o *Overlay) place() {
 	if scale != o.scale && o.drag != nil {
 		o.cancelDrag(time.Now()) // another DPI or monitor: a drag in progress is void
 	}
+	if scale != o.scale && o.mdrag != nil {
+		o.cancelMove(time.Now())
+	}
 	w := monitorInfoOf(h).Work
 	o.workL, o.workT = w.Left, w.Top
 	o.workW = int(float64(w.Right-w.Left) / scale)
 	o.workH = int(float64(w.Bottom-w.Top) / scale)
-	o.anchor = Anchor{Corner: o.cfg.Corner, MarginX: o.cfg.MarginX, MarginY: o.cfg.MarginY}
+	o.setAnchor()
 	if !o.sizeLoaded {
 		o.sizeLoaded = true
 		o.bsize = DefaultBubble
@@ -876,8 +935,8 @@ func (o *Overlay) place() {
 
 // limits are the bounds of the bubble on this screen and place.
 func (o *Overlay) limits() Limits {
-	roomW, roomUp := o.anchor.Room(o.workW, o.workH)
-	return LimitsFor(o.workW, o.workH, roomW, roomUp)
+	roomW, roomVert := o.anchor.RoomFor(o.workW, o.workH, o.below)
+	return LimitsFor(o.workW, o.workH, roomW, roomVert)
 }
 
 // applyWindow gives the window the size w x h (logical px): a new canvas when
@@ -889,8 +948,12 @@ func (o *Overlay) applyWindow(w, h int) {
 		o.freeDIB()
 		o.sceneText = "\x00" // force relayout
 	}
-	x, y := o.anchor.WindowOrigin(o.workW, o.workH, o.winW, o.winH)
+	x, y, charIn := o.anchor.Place(o.workW, o.workH, o.winW, o.winH, o.below)
 	x, y = max(x, 0), max(y, 0)
+	if charIn != o.charIn {
+		o.charIn = charIn
+		o.sceneText = "\x00" // the character moved in the window: lay out again
+	}
 	o.pos = point32{o.workL + int32(float64(x)*o.scale), o.workT + int32(float64(y)*o.scale)}
 }
 
@@ -922,9 +985,14 @@ func (o *Overlay) fitWindow(now time.Time, txt string) {
 		needW, needH = BubbleNeed(txt, o.curSize(), o.exactWidth(), o.measure)
 		up = true
 	}
+	below := false
+	if needH > CharH && o.cal == nil && !o.jokeImg.Active() { // the room the bubble needs decides if it goes below the character
+		below = o.anchor.Below(o.workW, o.workH, needH-CharH)
+	}
 	maxW, maxH := o.anchor.MaxWindow(o.workW, o.workH)
 	w, h := o.plan.Plan(now, needW, needH, up, maxW, maxH)
-	if w != o.winW || h != o.winH {
+	if w != o.winW || h != o.winH || below != o.below {
+		o.below = below
 		o.applyWindow(w, h)
 	}
 }
@@ -953,7 +1021,7 @@ func (o *Overlay) render(now time.Time) {
 	}
 	txt := o.p.BubbleText()
 	if txt != o.sceneText {
-		o.scene = ComputeSceneSized(o.anchor.Right(), o.winW, o.winH, o.curSize(), o.exactWidth(), txt, o.measure)
+		o.scene = ComputeSceneLaid(Layout{WinW: o.winW, WinH: o.winH, Char: o.charIn, Right: o.anchor.Right(), Below: o.below}, o.curSize(), o.exactWidth(), txt, o.measure)
 		o.sceneText = txt
 	}
 	motion := 0.0
@@ -970,7 +1038,7 @@ func (o *Overlay) render(now time.Time) {
 	}
 	look := o.p.Look(now)
 	a := Anim{T: look.T, Motion: motion, Phase: look.Phase, Hop: look.Hop, Still: o.p.NoAnimations || o.eco,
-		Talk: look.Talk, Nod: look.Nod, Env: look.Env, Stage: o.p.Stage, Water: look.Water}
+		Talk: look.Talk, Nod: look.Nod, Env: look.Env, Stage: o.p.Stage, Water: look.Water, Bounce: look.Bounce}
 	if o.FocusProgress != nil {
 		if frac, ok := o.FocusProgress(now); ok {
 			a.Progress = frac

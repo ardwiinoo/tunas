@@ -575,6 +575,8 @@ func (s *Service) monthReply(ctx context.Context, month time.Time) bot.Reply {
 		nav = append(nav, bot.Button{Text: overtime.MonthTitle(from.AddDate(0, 1, 0)) + " ▶", Data: "lm:m:" + from.AddDate(0, 1, 0).Format(monthLayout)})
 	}
 	r.Rows = append(r.Rows, nav)
+	// the time picker of Fase 18 (its button opens the two steps: start, end, then the day)
+	r.Rows = append(r.Rows, []bot.Button{{Text: "➕ Catat", Data: "tp:lbr:::go"}})
 	return r
 }
 

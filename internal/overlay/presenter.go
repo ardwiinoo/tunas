@@ -123,6 +123,10 @@ type Presenter struct {
 
 	dragging bool // the grip is being dragged: the bubble does not expire
 
+	lifted    bool // the character is being carried (Fase 19)
+	liftedAt  time.Time
+	droppedAt time.Time // when it was put down (the bounce)
+
 	hoverOver bool       // the cursor is on the bubble (set by the overlay)
 	jokeHold  HoverPause // the timer of a joke bubble
 
@@ -848,18 +852,49 @@ func (p *Presenter) sourcesLine() string {
 
 // Look is what the renderer shows for the character right now.
 type Look struct {
-	Form  forms.Form // a display form (Mikir, Sedih, Senang for the hop) or the agent's form
-	Phase int        // Mikir: 0 mikir, 1 mikir lama, 2 sangat lama
-	T     float64    // seconds in this look (drives its animation)
-	Hop   float64    // success hop progress in (0,1), 0 = none
-	Talk  float64    // Bicara: characters typed so far (fractional): the mouth follows it
-	Nod   float64    // Bicara: the body's nod at the end of a sentence, 0..1
-	Env   float64    // Bicara: 1 while talking, fading to 0 as the mouth closes
-	Water float64    // the watering animation progress in (0,1), 0 = none
+	Form   forms.Form // a display form (Mikir, Sedih, Senang for the hop) or the agent's form
+	Phase  int        // Mikir: 0 mikir, 1 mikir lama, 2 sangat lama
+	T      float64    // seconds in this look (drives its animation)
+	Hop    float64    // success hop progress in (0,1), 0 = none
+	Talk   float64    // Bicara: characters typed so far (fractional): the mouth follows it
+	Nod    float64    // Bicara: the body's nod at the end of a sentence, 0..1
+	Env    float64    // Bicara: 1 while talking, fading to 0 as the mouth closes
+	Water  float64    // the watering animation progress in (0,1), 0 = none
+	Bounce float64    // the bounce after the character was put down, progress in (0,1), 0 = none
 }
 
-// Look returns the character's pose for now.
+// BounceFor is how long the bounce after putting the character down lasts.
+const BounceFor = 400 * time.Millisecond
+
+// Lift is called when the owner starts carrying the character (a drag with the mouse
+// that has gone further than a click): the character is shown as diangkat.
+func (p *Presenter) Lift(now time.Time) { p.lifted, p.liftedAt = true, now }
+
+// Drop is called when the character is put down: a small bounce follows (not with
+// animations off).
+func (p *Presenter) Drop(now time.Time) {
+	if p.lifted {
+		p.lifted, p.droppedAt = false, now
+	}
+}
+
+// Lifted reports whether the character is being carried.
+func (p *Presenter) Lifted() bool { return p.lifted }
+
+// Look returns the character's pose for now: diangkat while carried, and for
+// BounceFor after it was put down the pose it had, with the bounce.
 func (p *Presenter) Look(now time.Time) Look {
+	if p.lifted {
+		return Look{Form: forms.Diangkat, T: now.Sub(p.liftedAt).Seconds()}
+	}
+	l := p.lookNow(now)
+	if d := now.Sub(p.droppedAt); !p.droppedAt.IsZero() && !p.NoAnimations && d >= 0 && d < BounceFor {
+		l.Bounce = float64(d) / float64(BounceFor)
+	}
+	return l
+}
+
+func (p *Presenter) lookNow(now time.Time) Look {
 	if d := now.Sub(p.hopAt); !p.hopAt.IsZero() && !p.NoAnimations && d >= 0 && d < HopFor {
 		return Look{Form: forms.Senang, T: 10, Hop: float64(d) / float64(HopFor)}
 	}

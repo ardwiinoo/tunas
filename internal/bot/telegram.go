@@ -24,6 +24,7 @@ type Telegram struct {
 	log     *slog.Logger
 	cmds    *Commands
 	bot     *tg.Bot
+	editor  *Editor // applies the replies of button taps (throttle, expiry)
 	// OnCallback handles inline-button data; the returned reply replaces the
 	// message that carried the buttons (text and keyboard). Optional.
 	OnCallback func(ctx context.Context, data string) Reply
@@ -56,6 +57,22 @@ type Reply struct {
 	// Photo, when set, is sent with sendPhoto from these bytes (a JPEG or PNG; never a
 	// third-party address) and Text becomes its caption. Nothing is kept afterwards.
 	Photo []byte
+	// Next are messages sent after this one (a long text in several messages; the
+	// buttons belong on the last). On a callback they are sent as new messages.
+	Next []Reply
+	// Throttle (callbacks only): this edit of the message may come at most once a
+	// second; taps that come faster are merged and only the last state is shown.
+	Throttle bool
+	// Expire (callbacks only): after Expire.After the message is edited once more to
+	// Expire.Text with no buttons, unless it was edited in the meantime.
+	Expire *Expire
+}
+
+// Expire is the planned last edit of a message (the buttons that go away).
+type Expire struct {
+	After time.Duration
+	Text  string
+	HTML  bool
 }
 
 // keyboard builds the inline keyboard of r (nil when it has none).
@@ -81,6 +98,13 @@ func (r Reply) keyboard() *models.InlineKeyboardMarkup {
 // NewTelegram creates the bot client. It does not contact Telegram yet.
 func NewTelegram(token string, ownerID int64, cmds *Commands, log *slog.Logger) (*Telegram, error) {
 	t := &Telegram{token: token, ownerID: ownerID, log: log, cmds: cmds}
+	t.editor = &Editor{Edit: func(ctx context.Context, chatID int64, msgID int, r Reply) error {
+		if err := t.EditReply(ctx, chatID, msgID, r); err != nil {
+			t.log.Warn("editMessageText failed", "err", err)
+			return err
+		}
+		return nil
+	}}
 	b, err := tg.New(token,
 		tg.WithSkipGetMe(),
 		tg.WithHTTPClient(pollTimeout, &http.Client{Timeout: pollTimeout + 10*time.Second}),
@@ -124,6 +148,9 @@ func (t *Telegram) Run(ctx context.Context) error {
 		t.log.Warn("getMe failed", "err", t.Redact(err))
 	} else {
 		t.log.Info("telegram bot connected", "username", me.Username)
+	}
+	if err := t.RegisterMenu(initCtx); err != nil { // the "/" list; the bot works without it
+		t.log.Warn("setMyCommands failed", "err", t.Redact(err))
 	}
 	t.bot.Start(ctx) // blocks until ctx done
 	return nil
@@ -180,6 +207,17 @@ func (t *Telegram) handle(ctx context.Context, b *tg.Bot, u *models.Update) {
 	if err := t.SendReply(ctx, chatID, reply); err != nil {
 		t.log.Warn("reply failed", "err", err)
 	}
+	t.sendNext(ctx, chatID, reply.Next)
+}
+
+// sendNext sends the follow-up messages of a reply.
+func (t *Telegram) sendNext(ctx context.Context, chatID int64, next []Reply) {
+	for _, n := range next {
+		if err := t.SendReply(ctx, chatID, n); err != nil {
+			t.log.Warn("reply failed", "err", err)
+			return
+		}
+	}
 }
 
 func (t *Telegram) handleCallback(ctx context.Context, b *tg.Bot, q *models.CallbackQuery) {
@@ -190,13 +228,14 @@ func (t *Telegram) handleCallback(ctx context.Context, b *tg.Bot, q *models.Call
 	if _, err := b.AnswerCallbackQuery(ctx, &tg.AnswerCallbackQueryParams{CallbackQueryID: q.ID, Text: r.Toast}); err != nil {
 		t.log.Warn("answerCallbackQuery failed", "err", t.Redact(err))
 	}
+	if q.Message.Message != nil && len(r.Next) > 0 {
+		t.sendNext(ctx, q.Message.Message.Chat.ID, r.Next)
+	}
 	if r.Keep || r.Text == "" || q.Message.Message == nil {
 		return
 	}
 	msg := q.Message.Message
-	if err := t.EditReply(ctx, msg.Chat.ID, msg.ID, r); err != nil {
-		t.log.Warn("editMessageText failed", "err", err)
-	}
+	t.editor.Apply(ctx, msg.Chat.ID, msg.ID, r)
 }
 
 // EditReply replaces a message's text and keyboard (no keyboard = removed).

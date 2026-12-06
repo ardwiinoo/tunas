@@ -62,6 +62,8 @@ const helpText = `Halo, aku Tunas 🌱
 /jamkerja [08:00-17:00] — jam kerja (dipakai penutup worklog dan fitur lain)
 /dnd [30m|1j|besok|off] — jangan ganggu (karakter diam); /cerewet [rendah|sedang|tinggi] — batas bubble per hari
 /tunas [game on|off] — Tunas tumbuh (permainan siram); /siram — siram Tunas
+/solusi — simpan error dan solusinya (ada pratinjau; isian berlabel, kirim /solusi untuk templat)
+/kb [cari <teks>|<id>|ubah|arsip|pulihkan|hapus] — catatan solusi; /berhasil <id> dan /gagal <id> mengatur urutan
 /jokes [mati|teks|gambar|campur|tes] — candaan harian di sapaan pagi dan klik karakter; /jokes tes kirim satu contoh
 /fokus [menit] — timer fokus (bawaan 25, 5 sampai 120 menit); /fokus batal
 /domain [hari|minggu] — waktu per situs (hanya nama domain); /domain <situs> <kategori>|blok|hapus
@@ -82,7 +84,11 @@ func SplitCommand(text string) (cmd, args string, ok bool) {
 	if !strings.HasPrefix(text, "/") {
 		return "", "", false
 	}
-	head, rest, _ := strings.Cut(text, " ")
+	// the command ends at the first space or line end ("/solusi" may be followed by a new line)
+	head, rest := text, ""
+	if i := strings.IndexAny(text, " \t\r\n"); i >= 0 {
+		head, rest = text[:i], text[i+1:]
+	}
 	head, _, _ = strings.Cut(head[1:], "@")
 	return strings.ToLower(head), strings.TrimSpace(rest), head != ""
 }

@@ -53,6 +53,10 @@ func (o *Overlay) gripUnderCursor() bool {
 
 // mouseMove follows the mouse: the drag, or what it hovers over.
 func (o *Overlay) mouseMove(lp uintptr, now time.Time) {
+	if o.mdrag != nil { // the character is being carried
+		o.moveDrag(now)
+		return
+	}
 	if o.drag != nil {
 		x, y := o.cursorLogical()
 		if _, changed := o.drag.Move(x, y, o.limits(), now); changed {
@@ -86,8 +90,12 @@ func (o *Overlay) mouseMove(lp uintptr, now time.Time) {
 // beginDrag takes the mouse and starts a drag that becomes a resize once the cursor
 // has gone more than 3 px.
 func (o *Overlay) beginDrag(now time.Time) {
+	if !o.gate.Begin(DragResize) { // another drag is on
+		return
+	}
 	x, y := o.cursorLogical()
 	o.drag = NewDrag(o.bsize, x, y, o.anchor.Right())
+	o.drag.Below = o.below
 	o.p.SetDragging(true, now)
 	pSetCapture.Call(o.hwnd) //nolint:errcheck
 }
@@ -133,6 +141,7 @@ func (o *Overlay) cancelDrag(now time.Time) {
 		return
 	}
 	o.drag = nil
+	o.gate.End(DragResize)
 	pReleaseCapture.Call() //nolint:errcheck
 	o.p.SetDragging(false, now)
 	o.bsize = d.Cancel()

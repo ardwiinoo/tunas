@@ -38,6 +38,10 @@ var exportQueries = []struct{ name, sql string }{
 	{"settings", `select coalesce(json_object_agg(key, value), '{}') from settings`},
 	{"llm_usage", `select coalesce(json_agg(u order by day), '[]') from llm_usage u`},
 	{"overtime_entries", `select coalesce(json_agg(o order by id), '[]') from overtime_entries o`},
+	// the knowledge base (Fase 17a): everything but the generated search column
+	{"kb_entries", `select coalesce(json_agg(k order by id), '[]') from (
+		select id, title, signature, error_excerpt, cause, solution, tags, project, uses, fails, last_used_at, archived, created_at, updated_at
+		from kb_entries) k`},
 }
 
 // Export writes a JSON document with all owner data to w. Activity is

@@ -52,6 +52,13 @@ const maxRelative = 366 * 24 * time.Hour
 
 const weeklyPrefix = "weekly:"
 
+// NoTimeError means the text does not start with a time at all ("minum obat" has no
+// time; "25:00" or "+abc" is a time that is broken, which is another error). The
+// message is the one the typed command has always given.
+type NoTimeError struct{ Token string }
+
+func (e *NoTimeError) Error() string { return fmt.Sprintf("waktu %q tidak dikenali", e.Token) }
+
 // Parse interprets input relative to now (in loc).
 func Parse(input string, now time.Time, loc *time.Location) (Parsed, error) {
 	now = now.In(loc)
@@ -132,7 +139,7 @@ func Parse(input string, now time.Time, loc *time.Location) (Parsed, error) {
 		}
 
 	default:
-		return p, fmt.Errorf("waktu %q tidak dikenali", tok)
+		return p, &NoTimeError{Token: tok}
 	}
 
 	if !p.At.After(now) {

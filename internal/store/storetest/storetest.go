@@ -41,7 +41,7 @@ func New(t testing.TB) *store.DB {
 		t.Fatal(err)
 	}
 	q := u.Query()
-	q.Set("search_path", schema)
+	q.Set("search_path", schema+",public") // public: where the pg_trgm extension lives
 	u.RawQuery = q.Encode()
 
 	db, err := store.Open(ctx, u.String(), 4)

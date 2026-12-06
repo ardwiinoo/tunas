@@ -34,6 +34,8 @@ type Overlay struct {
 
 	LoadBubbleSize func() string
 	SaveBubbleSize func(string)
+	LoadCharPos    func() string
+	SaveCharPos    func(string)
 	OnQuit         func()
 	LogPath        string
 }

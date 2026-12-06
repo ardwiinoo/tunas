@@ -1,6 +1,7 @@
 package reminders
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -137,5 +138,29 @@ func TestFormatTime(t *testing.T) {
 	}
 	if DescribeRecurrence("weekly:MON") != "tiap Senin" || DescribeRecurrence("weekdays") != "tiap hari kerja" {
 		t.Error("describe")
+	}
+}
+
+func TestNoTimeErrorIsOnlyForTextWithoutATime(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	for _, in := range []string{"minum obat", "Beli susu besok", "halo", "obat 17:00", "17 00", "esok 09:00 x", "minggu depan x"} {
+		_, err := Parse(in, now, time.UTC)
+		var nt *NoTimeError
+		if !errors.As(err, &nt) {
+			t.Errorf("%q: %v is not a NoTimeError", in, err)
+		}
+	}
+	// a time that is broken is another error
+	for _, in := range []string{"25:00 x", "+abc x", "besok 99:99 x", "2026-13-45 09:00 x", "tiap xyz 09:00 x", "+0m x", "", "17:00", "17:00   "} {
+		_, err := Parse(in, now, time.UTC)
+		var nt *NoTimeError
+		if err == nil || errors.As(err, &nt) {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+	// the message did not change
+	_, err := Parse("minum obat", now, time.UTC)
+	if err.Error() != `waktu "minum" tidak dikenali` {
+		t.Errorf("message = %q", err.Error())
 	}
 }
