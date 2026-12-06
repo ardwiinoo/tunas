@@ -40,6 +40,8 @@ import (
 	"github.com/ardwiinoo/tunas/internal/holidays"
 	"github.com/ardwiinoo/tunas/internal/jokecmd"
 	"github.com/ardwiinoo/tunas/internal/jokes"
+	"github.com/ardwiinoo/tunas/internal/kb"
+	"github.com/ardwiinoo/tunas/internal/kbcmd"
 	"github.com/ardwiinoo/tunas/internal/lembur"
 	"github.com/ardwiinoo/tunas/internal/llm"
 	"github.com/ardwiinoo/tunas/internal/llmstats"
@@ -235,6 +237,8 @@ func serve() error {
 	}
 	jokeSvc := &jokes.Service{Source: jokes.NewClient(log), Settings: db} // the only thing stored: jokes.mode
 	jokeCmd := &jokecmd.Service{Jokes: jokeSvc}
+	kbSvc := &kb.Service{DB: db, Log: log} // the knowledge base of errors (Fase 17a); its text never reaches a log
+	kbCmd := &kbcmd.Service{KB: kbSvc, Drafts: &kb.Drafts{}, Owner: cfg.TelegramOwnerID, Log: log}
 	quietSvc := &quiet.Service{DB: db, Loc: cfg.Location, Now: time.Now}
 	focusSvc := &focus.Service{DB: db, Now: time.Now, Loc: cfg.Location}
 	focusSvc.OnCompleted = func(ctx context.Context, minutes int) {
@@ -257,6 +261,9 @@ func serve() error {
 	tgBot.OnCommand = func(ctx context.Context, cmd, args string) (bot.Reply, bool) {
 		if cmd == "status" {
 			return statusReply(ctx, statusSvc, args, log), true
+		}
+		if kbcmd.Handles(cmd) {
+			return kbCmd.Command(ctx, cmd, args)
 		}
 		switch cmd {
 		case "proyek":
@@ -319,6 +326,9 @@ func serve() error {
 	}
 	tgBot.OnCallback = func(ctx context.Context, data string) bot.Reply {
 		if r, ok := jokeCmd.Callback(ctx, data); ok {
+			return r
+		}
+		if r, ok := kbCmd.Callback(ctx, data); ok {
 			return r
 		}
 		if r, ok, err := devSvc.Callback(ctx, data); ok {

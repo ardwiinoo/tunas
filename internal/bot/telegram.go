@@ -56,6 +56,9 @@ type Reply struct {
 	// Photo, when set, is sent with sendPhoto from these bytes (a JPEG or PNG; never a
 	// third-party address) and Text becomes its caption. Nothing is kept afterwards.
 	Photo []byte
+	// Next are messages sent after this one (a long text in several messages; the
+	// buttons belong on the last). On a callback they are sent as new messages.
+	Next []Reply
 }
 
 // keyboard builds the inline keyboard of r (nil when it has none).
@@ -180,6 +183,17 @@ func (t *Telegram) handle(ctx context.Context, b *tg.Bot, u *models.Update) {
 	if err := t.SendReply(ctx, chatID, reply); err != nil {
 		t.log.Warn("reply failed", "err", err)
 	}
+	t.sendNext(ctx, chatID, reply.Next)
+}
+
+// sendNext sends the follow-up messages of a reply.
+func (t *Telegram) sendNext(ctx context.Context, chatID int64, next []Reply) {
+	for _, n := range next {
+		if err := t.SendReply(ctx, chatID, n); err != nil {
+			t.log.Warn("reply failed", "err", err)
+			return
+		}
+	}
 }
 
 func (t *Telegram) handleCallback(ctx context.Context, b *tg.Bot, q *models.CallbackQuery) {
@@ -189,6 +203,9 @@ func (t *Telegram) handleCallback(ctx context.Context, b *tg.Bot, q *models.Call
 	}
 	if _, err := b.AnswerCallbackQuery(ctx, &tg.AnswerCallbackQueryParams{CallbackQueryID: q.ID, Text: r.Toast}); err != nil {
 		t.log.Warn("answerCallbackQuery failed", "err", t.Redact(err))
+	}
+	if q.Message.Message != nil && len(r.Next) > 0 {
+		t.sendNext(ctx, q.Message.Message.Chat.ID, r.Next)
 	}
 	if r.Keep || r.Text == "" || q.Message.Message == nil {
 		return
