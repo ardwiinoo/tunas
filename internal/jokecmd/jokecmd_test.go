@@ -58,7 +58,7 @@ func TestShowAndSetTheMode(t *testing.T) {
 	s, st, _ := rig()
 	ctx := context.Background()
 	r := s.Command(ctx, "")
-	if !strings.Contains(r.Text, "teks") || len(r.Rows) != 2 || len(r.Rows[0])+len(r.Rows[1]) != 4 {
+	if !strings.Contains(r.Text, "teks") || len(r.Rows) != 3 || len(r.Rows[0])+len(r.Rows[1]) != 4 {
 		t.Fatalf("status = %+v", r)
 	}
 	var texts []string
@@ -173,5 +173,131 @@ func TestFromTheBubble(t *testing.T) {
 	}
 	if got := s.Text(ctx, "x"); got != Usage {
 		t.Errorf("usage = %q", got)
+	}
+}
+
+func TestTimingSubcommands(t *testing.T) {
+	s, st, _ := rig()
+	ctx := context.Background()
+	for args, wantLead := range map[string]string{
+		"lama cepat":      "Lama tampil diubah.",
+		"LAMA  Lama":      "Lama tampil diubah.",
+		"pagi mati":       "Candaan setelah sapaan pagi diubah.",
+		"pagi nyala":      "Candaan setelah sapaan pagi diubah.",
+		"jam 15:00 10:30": "Jam tambahan diubah.",
+		"jam mati":        "Jam tambahan dimatikan.",
+		"klik 0":          "Peluang klik diubah.",
+		"klik 100":        "Peluang klik diubah.",
+		"batas 1":         "Batas harian diubah.",
+		"batas 50":        "Batas harian diubah.",
+	} {
+		r := s.Command(ctx, args)
+		if !strings.HasPrefix(r.Text, wantLead) || len(r.Rows) != 3 {
+			t.Errorf("/jokes %s = %q (%d rows)", args, r.Text, len(r.Rows))
+		}
+	}
+	// the values arrived
+	s.Command(ctx, "lama cepat")
+	s.Command(ctx, "jam 15:00 10:30")
+	s.Command(ctx, "klik 2")
+	s.Command(ctx, "batas 12")
+	s.Command(ctx, "pagi mati")
+	got := s.Jokes.State(ctx)
+	if got.Show != "cepat" || strings.Join(got.Times, ",") != "10:30,15:00" || *got.Click != 2 || *got.Limit != 12 || *got.Morning {
+		t.Fatalf("state = %+v", got)
+	}
+	text := s.Command(ctx, "").Text
+	for _, want := range []string{"Lama tampil: cepat (teks 5-11 dtk, gambar 7 dtk)", "Setelah sapaan pagi: mati", "Jam tambahan: 10:30, 15:00", "Klik karakter: 1 dari 2 klik", "Batas per hari: 12", "jam tenang", "tidak menyimpan isi candaan"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the settings lack %q:\n%s", want, text)
+		}
+	}
+	for _, k := range st.writes {
+		allowed := false
+		for _, a := range jokes.Keys {
+			allowed = allowed || a == k
+		}
+		if !allowed {
+			t.Fatalf("a write to %q", k)
+		}
+	}
+}
+
+func TestTimingMistakesChangeNothing(t *testing.T) {
+	s, st, _ := rig()
+	ctx := context.Background()
+	for _, args := range []string{
+		"lama", "lama kilat", "lama cepat normal", "pagi", "pagi mungkin", "pagi nyala mati", "jam", "jam 24:00", "jam 9:5", "jam 10:00 10:10",
+		"jam 09:00 10:00 11:00 12:00", "jam 10:30 10:30", "jam mati 10:30", "klik", "klik -1", "klik 101", "klik banyak", "klik 1 2", "batas", "batas 0",
+		"batas 51", "batas x", "acak", "mode teks", "tes 1",
+	} {
+		before := len(st.writes)
+		r := s.Command(ctx, args)
+		if len(st.writes) != before {
+			t.Errorf("/jokes %s wrote %v", args, st.writes[before:])
+		}
+		if !strings.Contains(r.Text, "/jokes") && !strings.Contains(r.Text, "Pakai") && !strings.Contains(r.Text, "Contoh") {
+			t.Errorf("/jokes %s gave no help: %q", args, r.Text)
+		}
+		if len(r.Rows) != 0 { // a mistake is an answer, not a new settings screen
+			t.Errorf("/jokes %s showed the buttons", args)
+		}
+	}
+	// friendly: an example is given
+	if r := s.Command(ctx, "jam 9:5"); !strings.Contains(r.Text, "Contoh: /jokes jam 10:30 15:00") {
+		t.Errorf("no example: %q", r.Text)
+	}
+	if r := s.Command(ctx, "klik 500"); !strings.Contains(r.Text, "0 sampai 100") {
+		t.Errorf("no range: %q", r.Text)
+	}
+}
+
+func TestSpeedButtons(t *testing.T) {
+	s, _, _ := rig()
+	ctx := context.Background()
+	r := s.Command(ctx, "")
+	if len(r.Rows) != 3 || len(r.Rows[2]) != 3 || r.Rows[2][0].Text != "🐇 Cepat" || r.Rows[2][1].Text != "• 🙂 Normal" || r.Rows[2][2].Text != "🐢 Lama" {
+		t.Fatalf("rows = %+v", r.Rows)
+	}
+	cb, ok := s.Callback(ctx, "jk:s:lama")
+	if !ok || cb.Toast != "Lama tampil: lama" || s.Jokes.State(ctx).Show != "lama" || cb.Rows[2][2].Text != "• 🐢 Lama" {
+		t.Fatalf("callback = %+v %v", cb, ok)
+	}
+	if cb, ok := s.Callback(ctx, "jk:s:kilat"); !ok || !cb.Keep || s.Jokes.State(ctx).Show != "lama" {
+		t.Fatalf("a bad speed: %+v %v", cb, ok)
+	}
+	for _, b := range r.Rows[2] {
+		if len(b.Data) > 64 {
+			t.Errorf("callback data %q", b.Data)
+		}
+	}
+	// mode buttons still work next to them
+	if cb, ok := s.Callback(ctx, "jk:gambar"); !ok || s.Jokes.Mode(ctx) != "gambar" || len(cb.Rows) != 3 {
+		t.Fatalf("mode button: %+v", cb)
+	}
+}
+
+func TestDescribeShowsDefaultsAndWhatWasSet(t *testing.T) {
+	d := Describe(jokes.State{Mode: "teks"})
+	for _, want := range []string{"Lama tampil: normal (teks 7-15 dtk, gambar 10 dtk) (bawaan)", "Setelah sapaan pagi: nyala (bawaan)", "Jam tambahan: tidak ada", "1 dari 4 klik (bawaan", "Batas per hari: 8 (bawaan"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("default text lacks %q:\n%s", want, d)
+		}
+	}
+	zero := 0
+	d = Describe(jokes.State{Mode: "mati", Click: &zero})
+	if !strings.Contains(d, "Klik karakter: tidak ada candaan") {
+		t.Errorf("click 0:\n%s", d)
+	}
+}
+
+func TestTimingFromTheBubble(t *testing.T) {
+	s, _, _ := rig()
+	ctx := context.Background()
+	if got := s.Text(ctx, "klik 3"); !strings.Contains(got, "1 dari 3 klik") {
+		t.Errorf("bubble klik = %q", got)
+	}
+	if got := s.Text(ctx, "klik x"); !strings.Contains(got, "0 sampai 100") || s.Jokes.State(ctx).Click == nil || *s.Jokes.State(ctx).Click != 3 {
+		t.Errorf("bubble bad klik = %q", got)
 	}
 }

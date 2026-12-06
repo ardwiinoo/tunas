@@ -12,6 +12,7 @@ import (
 // under it. Nothing about a joke is stored.
 type Jokes interface {
 	Mode(ctx context.Context) string
+	State(ctx context.Context) jokes.State
 	Joke(ctx context.Context, kind string) (jokes.Result, bool)
 }
 

@@ -54,6 +54,7 @@ type bubble struct {
 	d       time.Duration
 	search  bool     // the answer came from a web search (bicara_cari)
 	sources []string // site names shown after the text ("kompas.com")
+	joke    bool     // a daily joke: its timer stops while the cursor is on it (Fase 16)
 }
 
 // LoadingLines are the playful texts shown while waiting, one list per
@@ -121,6 +122,9 @@ type Presenter struct {
 	scrollUp  int // lines scrolled up from the bottom of a long bubble
 
 	dragging bool // the grip is being dragged: the bubble does not expire
+
+	hoverOver bool       // the cursor is on the bubble (set by the overlay)
+	jokeHold  HoverPause // the timer of a joke bubble
 
 	stopped bool // the owner ended the gesture (Enter, typing, a reminder); it does not come back
 
@@ -738,6 +742,9 @@ func (p *Presenter) hold(now time.Time) {
 	p.typedAt = now
 	if !p.hideAt.IsZero() {
 		p.hideAt = now.Add(p.cur.d)
+		if p.cur.joke {
+			p.jokeHold = NewHoverPause(p.hideAt)
+		}
 	}
 }
 
@@ -777,7 +784,11 @@ func (p *Presenter) Tick(now time.Time) {
 			p.next(now)
 		}
 	case Showing:
-		if !now.Before(p.hideAt) {
+		if p.cur.joke {
+			if p.jokeHold.Tick(now, p.hoverOver) {
+				p.next(now)
+			}
+		} else if !now.Before(p.hideAt) {
 			p.next(now)
 		}
 	case Confirm:
@@ -944,6 +955,9 @@ func (p *Presenter) show(b bubble, now time.Time) {
 	}
 	p.typed, p.revealAll, p.shownAt = false, true, now // only chat answers are typed out
 	p.cur, p.hideAt = b, now.Add(b.d)
+	if b.joke {
+		p.jokeHold = NewHoverPause(p.hideAt)
+	}
 }
 
 // next shows the oldest queued bubble, or goes idle.

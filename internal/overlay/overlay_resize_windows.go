@@ -62,7 +62,14 @@ func (o *Overlay) mouseMove(lp uintptr, now time.Time) {
 		return
 	}
 	hit := HitNone
-	if o.cal == nil && !o.jokeImg.Active() {
+	switch {
+	case o.cal != nil:
+	case o.jokeImg.Active(): // the cursor is over the picture or not (it counts like the bubble)
+		x, y := float64(int16(lp&0xFFFF))/o.scale, float64(int16(lp>>16))/o.scale
+		if o.jokeImg.Card().PlaceIn(float64(o.winW), float64(o.winH)).Contains(x, y) {
+			hit = HitBubble
+		}
+	default:
 		hit = o.clickHit(lp)
 	}
 	changed, track := o.hover.Move(hit)

@@ -29,6 +29,7 @@ type CategorySet struct {
 	Pet              *PetState         // the watering game (Fase 12f)
 	DNDUntil         *time.Time        // /dnd (always sent; nil = none)
 	AmbientLevel     string            // /cerewet: rendah | sedang | tinggi
+	Jokes            json.RawMessage   // the timing settings of the jokes (Fase 16), read field by field
 	JokesMode        string            // /jokes: mati | teks | gambar | campur ("" = the server does not say)
 }
 
@@ -54,6 +55,7 @@ func (c *Client) Categories(ctx context.Context, etag string) (CategorySet, erro
 		DNDUntil         *time.Time        `json:"dnd_until"`
 		AmbientLevel     string            `json:"ambient_level"`
 		JokesMode        string            `json:"jokes_mode"`
+		Jokes            json.RawMessage   `json:"jokes"`
 	}
 	path := "/v1/agent/state"
 	if etag != "" {
@@ -62,7 +64,7 @@ func (c *Client) Categories(ctx context.Context, etag string) (CategorySet, erro
 	err := c.do(ctx, http.MethodGet, path, nil, &out)
 	return CategorySet{ETag: out.ETag, Apps: out.Apps, Blocklist: out.Blocklist, DomainCategories: out.DomainCategories,
 		DomainBlocklist: out.DomainBlocklist, TegurEnabled: out.TegurEnabled, Overtime: out.Overtime, Pet: out.Pet,
-		DNDUntil: out.DNDUntil, AmbientLevel: out.AmbientLevel, JokesMode: out.JokesMode}, err
+		DNDUntil: out.DNDUntil, AmbientLevel: out.AmbientLevel, JokesMode: out.JokesMode, Jokes: out.Jokes}, err
 }
 
 // SeedCategories sends the apps of config.yaml; the server adds the ones it
@@ -159,6 +161,7 @@ func (a *Agent) RefreshCategories(ctx context.Context, api CategoryAPI) (bool, e
 	a.setPet(set.Pet)
 	a.setAmbient(set.DNDUntil, set.AmbientLevel)
 	a.setJokesMode(set.JokesMode)
+	a.setJokesState(set.Jokes)
 	if set.Apps == nil || set.ETag == etag {
 		return false, nil
 	}

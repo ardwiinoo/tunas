@@ -14,6 +14,7 @@ import (
 	"github.com/ardwiinoo/tunas/internal/agentstats"
 	"github.com/ardwiinoo/tunas/internal/apps"
 	"github.com/ardwiinoo/tunas/internal/domains"
+	"github.com/ardwiinoo/tunas/internal/jokes"
 	"github.com/ardwiinoo/tunas/internal/llm"
 	"github.com/ardwiinoo/tunas/internal/projects"
 	"github.com/ardwiinoo/tunas/internal/store"
@@ -297,12 +298,15 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	jokesMode := ""
+	var jokesState *jokes.State
 	if s.jokes != nil {
-		jokesMode = s.jokes.Mode(r.Context())
+		js := s.jokes.State(r.Context())
+		jokesState = &js
+		jokesMode = js.Mode // an older laptop reads only this
 	}
 	out := map[string]any{"form_override": override, "now": s.now(), "categories_etag": etag,
 		"project_blocklist": blocklist, "domain_blocklist": domBlock, "tegur_enabled": tegurOn, "overtime": ot,
-		"dnd_until": dndUntil, "ambient_level": ambientLevel, "pet": petState, "jokes_mode": jokesMode}
+		"dnd_until": dndUntil, "ambient_level": ambientLevel, "pet": petState, "jokes_mode": jokesMode, "jokes": jokesState}
 	if r.URL.Query().Get("categories_etag") != etag { // the agent already has these mappings otherwise
 		out["app_categories"] = cats
 		out["domain_categories"] = domCats

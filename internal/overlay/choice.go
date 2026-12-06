@@ -102,3 +102,18 @@ func (p *Presenter) Say(text string, d time.Duration, now time.Time) {
 	}
 	p.offer(bubble{text: text, kind: kindChatter, d: d}, now)
 }
+
+// SayJoke shows a daily joke like Say, but its timer stops while the cursor is on
+// it (see HoverPause).
+func (p *Presenter) SayJoke(text string, d time.Duration, now time.Time) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if d <= 0 {
+		d = DefaultShow
+	}
+	p.offer(bubble{text: text, kind: kindChatter, d: d, joke: true}, now)
+}
+
+// SetHover tells whether the cursor is on the bubble (or its grip).
+func (p *Presenter) SetHover(over bool) { p.hoverOver = over }
