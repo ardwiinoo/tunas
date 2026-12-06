@@ -4,6 +4,7 @@ package overlay
 
 import (
 	"context"
+	"fmt"
 	"time"
 	"unsafe"
 
@@ -155,6 +156,9 @@ func (o *Overlay) menuInfo() MenuInfo {
 		HasLog: o.LogPath != "", HasConfigDir: o.tray.ConfigDir != "",
 		DNDUntil: o.dndText(),
 	}
+	if !o.bsize.IsDefault() {
+		info.BubbleSize = fmt.Sprintf("%d×%d", o.bsize.W, o.bsize.H)
+	}
 	if o.tray.Host != nil {
 		info.Status = o.tray.Host.Status()
 	}
@@ -288,6 +292,8 @@ func (o *Overlay) trayCommand(cmd int, info MenuInfo) {
 		o.p.OpenChatWith("fokus ", now)
 		o.sync(now)
 		pSetForegroundWindow.Call(o.hwnd) //nolint:errcheck
+	case CmdBubbleSize:
+		o.resetSize(now)
 	case CmdCharacter:
 		o.charHidden = !o.charHidden
 		o.saveState()

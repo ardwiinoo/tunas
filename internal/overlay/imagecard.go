@@ -52,11 +52,21 @@ func (c *ImageCard) Size() (w, h float64) {
 
 // FitSize is the size of a w x h picture scaled down to fit ImageMaxW x ImageMaxH
 // (a smaller picture is not enlarged).
-func FitSize(w, h int) (int, int) {
+func FitSize(w, h int) (int, int) { return FitSizeMax(w, h, ImageMaxW, ImageMaxH) }
+
+// CardLimits gives the biggest card for a bubble width the owner chose: the
+// width is that width kept between 320 and 480, the height is 3/4 of it.
+func CardLimits(bubbleW int) (maxW, maxH int) {
+	w := min(max(bubbleW, ImageMaxW), 480)
+	return w, w * 3 / 4
+}
+
+// FitSizeMax is FitSize for a card of at most maxW x maxH.
+func FitSizeMax(w, h, maxW, maxH int) (int, int) {
 	if w <= 0 || h <= 0 {
 		return 0, 0
 	}
-	k := math.Min(1, math.Min(float64(ImageMaxW)/float64(w), float64(ImageMaxH)/float64(h)))
+	k := math.Min(1, math.Min(float64(maxW)/float64(w), float64(maxH)/float64(h)))
 	return max(1, int(math.Round(float64(w)*k))), max(1, int(math.Round(float64(h)*k)))
 }
 
@@ -64,6 +74,11 @@ func FitSize(w, h int) (int, int) {
 // scales it for a device scale s. The decoded full-size picture is dropped
 // before the function returns.
 func NewImageCard(data []byte, s float64, now time.Time) (*ImageCard, error) {
+	return NewImageCardMax(data, s, now, ImageMaxW, ImageMaxH)
+}
+
+// NewImageCardMax is NewImageCard for a card of at most maxW x maxH logical px.
+func NewImageCardMax(data []byte, s float64, now time.Time, maxW, maxH int) (*ImageCard, error) {
 	if s <= 0 {
 		s = 1
 	}
@@ -75,7 +90,7 @@ func NewImageCard(data []byte, s float64, now time.Time) (*ImageCard, error) {
 		return nil, errNoImage
 	}
 	b := src.Bounds()
-	lw, lh := FitSize(b.Dx(), b.Dy())
+	lw, lh := FitSizeMax(b.Dx(), b.Dy(), maxW, maxH)
 	dw, dh := max(1, int(math.Round(float64(lw)*s))), max(1, int(math.Round(float64(lh)*s)))
 	// a picture smaller than the card is drawn at its own size: one device pixel per
 	// source pixel at scale 1, scaled up with the screen's scale otherwise
@@ -141,10 +156,19 @@ func drawEdge(img *image.RGBA, r, width float64) {
 	}
 }
 
-// Place is the card's rectangle in the window (logical px): centred, near the bottom.
-func (c *ImageCard) Place() Rect {
+// Place is the card's rectangle in the basic window (logical px): centred, near the bottom.
+func (c *ImageCard) Place() Rect { return c.PlaceIn(WindowW, WindowH) }
+
+// PlaceIn is Place for a window of winW x winH.
+func (c *ImageCard) PlaceIn(winW, winH float64) Rect {
 	w, h := c.Size()
-	return Rect{X: math.Round((WindowW - w) / 2), Y: math.Round(WindowH - h - imageMargin), W: w, H: h}
+	return Rect{X: math.Round((winW - w) / 2), Y: math.Round(winH - h - imageMargin), W: w, H: h}
+}
+
+// Need is the window the card needs, in logical px (the card and its margin).
+func (c *ImageCard) Need() (w, h int) {
+	cw, ch := c.Size()
+	return int(cw+0.999) + 2*imageMargin, int(ch+0.999) + 2*imageMargin
 }
 
 // DrawImageCard draws the card onto an empty canvas at device scale s (the card must have been made for s).
@@ -153,7 +177,7 @@ func DrawImageCard(cv *Canvas, c *ImageCard, s float64) {
 	if c == nil || c.Pix == nil || c.Scale != s {
 		return
 	}
-	r := c.Place()
+	r := c.PlaceIn(float64(cv.Img.Bounds().Dx())/s, float64(cv.Img.Bounds().Dy())/s)
 	x0, y0 := int(math.Round(r.X*s)), int(math.Round(r.Y*s))
 	b := c.Pix.Bounds()
 	dst := cv.Img
@@ -197,11 +221,12 @@ func (j *JokeImage) Card() *ImageCard { return j.card }
 
 // Offer takes a picture unless one is already up or the character is busy
 // (busy: a question, the text box, the calendar). It reports whether it was taken.
-func (j *JokeImage) Offer(data []byte, s float64, now time.Time, busy bool) bool {
+func (j *JokeImage) Offer(data []byte, s float64, now time.Time, busy bool, bubbleW int) bool {
 	if j.card != nil || busy {
 		return false
 	}
-	c, err := NewImageCard(data, s, now)
+	maxW, maxH := CardLimits(bubbleW)
+	c, err := NewImageCardMax(data, s, now, maxW, maxH)
 	if err != nil {
 		return false
 	}

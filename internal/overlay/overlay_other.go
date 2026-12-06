@@ -31,8 +31,11 @@ type Overlay struct {
 	WaterFn       func()
 	Eco           func() bool
 	OnClickJoke   func(now time.Time)
-	OnQuit        func()
-	LogPath       string
+
+	LoadBubbleSize func() string
+	SaveBubbleSize func(string)
+	OnQuit         func()
+	LogPath        string
 }
 
 // Configure does nothing.
