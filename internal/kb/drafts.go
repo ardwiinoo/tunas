@@ -29,6 +29,7 @@ type Draft struct {
 	Edit    int64 // 0 for a new entry, else the id of the entry being changed
 	Content Content
 	Summary Summary
+	Data    string // a short text kept with the draft by another user of Drafts (the time picker keeps the text of a reminder here)
 	Created time.Time
 }
 

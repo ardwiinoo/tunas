@@ -55,6 +55,7 @@ import (
 	"github.com/ardwiinoo/tunas/internal/status"
 	"github.com/ardwiinoo/tunas/internal/store"
 	"github.com/ardwiinoo/tunas/internal/sysstats"
+	"github.com/ardwiinoo/tunas/internal/timepick"
 	"github.com/ardwiinoo/tunas/internal/worklog"
 	"github.com/ardwiinoo/tunas/modes"
 )
@@ -248,6 +249,19 @@ func serve() error {
 	}
 	daySvc := &dayinfo.Service{WL: wl, Rem: rem}
 	lemSvc := &lembur.Service{WL: wl, Send: wl.Send, SendDoc: wl.SendDoc}
+	hintsOf := pickerHints(wl, rem)
+	tpSvc := timepick.New(timepick.Deps{Now: time.Now, Loc: cfg.Location, Owner: cfg.TelegramOwnerID,
+		Reminders: reminderStore{db: db, loc: cfg.Location},
+		DND:       quietSvc.DND,
+		Focus:     focusSvc.Command,
+		Lembur:    lemSvc.Command,
+		Jokes:     jokeTimes{jokeSvc},
+		Hints: func(ctx context.Context) timepick.Hints {
+			slots, start, end := hintsOf(ctx)
+			return timepick.Hints{Slots: slots, WorkStart: start, WorkEnd: end}
+		},
+		Lines: ms["waktu"].Lines["set"],
+	})
 	wl.ExtraPending = lemSvc.PendingText
 	wl.ExtraRekap = func(ctx context.Context, month time.Time) string { return lemSvc.RekapLine(ctx, month) }
 	wl.ExtraCommand = func(ctx context.Context, cmd, args string) (bot.Reply, bool) {
@@ -264,6 +278,10 @@ func serve() error {
 		}
 		if kbcmd.Handles(cmd) {
 			return kbCmd.Command(ctx, cmd, args)
+		}
+		// the time picker: only where the command has no time (or no minutes) yet
+		if r, ok := tpSvc.Entry(ctx, cmd, args); ok {
+			return r, true
 		}
 		switch cmd {
 		case "proyek":
@@ -329,6 +347,9 @@ func serve() error {
 			return r
 		}
 		if r, ok := kbCmd.Callback(ctx, data); ok {
+			return r
+		}
+		if r, ok := tpSvc.Callback(ctx, data); ok {
 			return r
 		}
 		if r, ok, err := devSvc.Callback(ctx, data); ok {
