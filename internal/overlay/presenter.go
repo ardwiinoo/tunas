@@ -96,6 +96,7 @@ type Presenter struct {
 	SlowAfter     time.Duration // default 3 s
 	VerySlowAfter time.Duration // default 8 s
 	NoAnimations  bool          // static poses, no typing effect
+	Style         LoadingStyle  // how a pending request looks (Fase 20); zero = text
 	Lines         LoadingLines  // default DefaultLoadingLines
 	Pick          func(n int) int
 	IdleClose     time.Duration // close the open bubble after this long without activity (default 60 s)

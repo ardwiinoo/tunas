@@ -91,6 +91,8 @@ type Scene struct {
 	TailX     float64  // x of the tail tip (points at the character)
 	Right     bool     // character on the right side of the window
 	Below     bool     // the bubble is below the character (Fase 19): the tail points up
+	Dots      DotsRow  // the waiting circles (Fase 20); Dots.On is false without them
+	TextTop   float64  // the text starts this much lower than usual (the compact bubble's hint)
 }
 
 // ScrollGutter is the space kept at the right of a scrollable bubble for
@@ -192,22 +194,29 @@ func ComputeSceneLaid(l Layout, sz BubbleSize, exact bool, text string, measure 
 		return s
 	}
 	bl := layoutBubble(text, sz, exact, measure)
-	bx := s.Char.X + s.Char.W - bl.w // right-aligned with the character
-	if !l.Right {
-		bx = s.Char.X
-	}
-	bx = max(min(bx, float64(l.WinW)-bl.w), 0)
-	var by float64
-	if l.Below {
-		by = s.Char.Y + s.Char.H + TailH + 4
-	} else {
-		by = max(s.Char.Y-TailH-bl.h-4, 0) // clear of the upright leaf
-	}
-	s.Bubble = Rect{X: bx, Y: by, W: bl.w, H: bl.h}
+	s.Bubble = placeBubble(l, s.Char, bl.w, bl.h)
 	s.Grip = gripRectAt(s.Bubble, l.Right, l.Below)
 	s.All = bl.lines
 	s.TailX = s.Char.X + s.Char.W/2
 	return s.View(bl.lines, 0)
+}
+
+// placeBubble is the box of a bubble of w x h: right aligned with the character for a
+// character on the right, left aligned for one on the left, above it or below it, and
+// inside the window.
+func placeBubble(l Layout, char Rect, w, h float64) Rect {
+	bx := char.X + char.W - w // right-aligned with the character
+	if !l.Right {
+		bx = char.X
+	}
+	bx = max(min(bx, float64(l.WinW)-w), 0)
+	var by float64
+	if l.Below {
+		by = char.Y + char.H + TailH + 4
+	} else {
+		by = max(char.Y-TailH-h-4, 0) // clear of the upright leaf
+	}
+	return Rect{X: bx, Y: by, W: w, H: h}
 }
 
 // gripRectAt is the grip's box: at the outer corner of the bubble that is farthest from
