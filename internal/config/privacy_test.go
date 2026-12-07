@@ -11,8 +11,8 @@ func TestPrivacyDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := c.Privacy
-	if !p.Enabled || p.Style != "frost" || p.Strength != 0.94 || p.Zone != "all" || p.Reveal != "hover" ||
-		p.RevealDelayMs != 250 || p.ReblurAfterS != 8 || p.ReblurOnLeaveMs != 400 || p.Hotkey != "Ctrl+Alt+B" || p.ListWidthFrac != 0.33 {
+	if !p.Enabled || p.Style != "frost" || p.Strength != 0.97 || p.Zone != "list" || p.Reveal != "hover" ||
+		p.RevealDelayMs != 250 || p.ReblurAfterS != 8 || p.ReblurOnLeaveMs != 400 || p.Hotkey != "Ctrl+Alt+B" || p.ListLeftPx != 68 || p.ListWidthPx != 380 || p.RowHeightPx != 76 || p.Look != "aurora" {
 		t.Fatalf("defaults: %+v", p)
 	}
 	if len(p.Apps) != 1 || p.Apps[0].Name != "WhatsApp" || len(p.Apps[0].Exe) != 2 {
@@ -23,7 +23,9 @@ func TestPrivacyDefaults(t *testing.T) {
 func TestPrivacyFromYAML(t *testing.T) {
 	c, err := ParseAgent([]byte(`
 privacy:
-  zone: list
+  zone: chat
+  look: noir
+  list_left_px: 80
   reveal: hotkey
   strength: 0.9
   hotkey: ""
@@ -34,7 +36,7 @@ privacy:
 		t.Fatal(err)
 	}
 	p := c.Privacy
-	if p.Zone != "list" || p.Reveal != "hotkey" || p.Hotkey != "" || p.Strength != 0.9 || p.ReblurAfterS != 8 {
+	if p.Zone != "chat" || p.Look != "noir" || p.ListLeftPx != 80 || p.ListWidthPx != 380 || p.Reveal != "hotkey" || p.Hotkey != "" || p.Strength != 0.9 || p.ReblurAfterS != 8 {
 		t.Fatalf("%+v", p)
 	}
 	if len(p.Apps) != 1 || p.Apps[0].Name != "Telegram" {
@@ -48,7 +50,11 @@ func TestPrivacyRejects(t *testing.T) {
 		"strength1": "privacy: {strength: 0.5}",
 		"strength2": "privacy: {strength: 1}",
 		"zone":      "privacy: {zone: top}",
-		"frac":      "privacy: {list_width_frac: 0.9}",
+		"look":      "privacy: {look: neon}",
+		"left":      "privacy: {list_left_px: -1}",
+		"left2":     "privacy: {list_left_px: 601}",
+		"width":     "privacy: {list_width_px: 50}",
+		"row":       "privacy: {row_height_px: 5}",
 		"reveal":    "privacy: {reveal: always}",
 		"delay":     "privacy: {reveal_delay_ms: -1}",
 		"reblur":    "privacy: {reblur_after_s: 0}",
