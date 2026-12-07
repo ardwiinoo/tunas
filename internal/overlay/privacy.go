@@ -338,8 +338,9 @@ func (p *Privacy) layout(c *curtainWin, now time.Time) {
 	if c.shown && noop && r == c.lastR && art == c.lastA && op == c.lastOp && !c.force {
 		return // nothing changed: the screen is not touched
 	}
-	if motion && c.shown && now.Sub(c.lastAt) < frameEvery && !c.force {
-		return // at most 60 drawings a second; the next call is 16 ms away
+	if motion && c.shown && c.lastA.Plain && now.Sub(c.lastAt) < frameEvery && !c.force {
+		return // at most 60 drawings a second; the next call is 16 ms away. The first drawing of a
+		// movement is never held back, and the widening carries the curtain over the 16 ms
 	}
 	p.P.Update(c.id, r, op, ZOrder{After: after, Skip: noop}, art)
 	c.shown, c.lastR, c.lastOp, c.lastA, c.lastAt, c.force = true, r, op, art, now, false
