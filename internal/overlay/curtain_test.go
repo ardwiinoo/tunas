@@ -10,7 +10,8 @@ import (
 // ---- a fake desktop ----
 
 type fakeWS struct {
-	wins   []WinInfo // top of the Z order first
+	wins   []WinInfo          // top of the Z order first
+	titles map[uintptr]string // the titles exist in the fake desktop only to prove that nothing reads them
 	cx, cy int
 	idle   time.Duration
 }
@@ -199,7 +200,6 @@ func TestInsertAfter(t *testing.T) {
 }
 
 // ---- the machine ----
-
 
 func opts(reveal string) CurtainOpts {
 	return CurtainOpts{Reveal: reveal, RevealDelay: 250 * time.Millisecond, ReblurAfter: 8 * time.Second, ReblurOnLeave: 400 * time.Millisecond, Fade: FadeFor}
