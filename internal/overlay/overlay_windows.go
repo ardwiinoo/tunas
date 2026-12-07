@@ -284,12 +284,8 @@ type Overlay struct {
 	privCfg           config.AgentPrivacy
 	privPrefs         PrivacyPrefs
 	priv              *Privacy
-	privPainter       *winPainter
-	privHooks         []uintptr
+	ph                *privHost
 	privHotkeyOK      bool
-	privDirty         bool          // a window moved faster than the curtain was moved: lay out at the next tick
-	privEvery         time.Duration // the timer period now
-	privLastMove      time.Time
 
 	// worklog calendar card (nil = closed)
 	cal   *Calendar

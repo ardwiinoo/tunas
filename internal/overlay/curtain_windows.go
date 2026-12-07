@@ -330,9 +330,9 @@ func curtainProc(hwnd, msg, wp, lp uintptr) uintptr {
 	case wmMouseActive:
 		return maNoActivate
 	case wmLButtonDown:
-		if o := theOverlay; o != nil && o.priv != nil {
-			o.priv.Click(hwnd, time.Now())
-			o.privSchedule(time.Now())
+		if h := theHost; h != nil {
+			h.priv.Click(hwnd, time.Now())
+			h.schedule(time.Now())
 		}
 		return 0
 	}
@@ -345,13 +345,17 @@ func curtainProc(hwnd, msg, wp, lp uintptr) uintptr {
 // winEventCB receives the events (WINEVENT_OUTOFCONTEXT: on the thread that installed the
 // hooks, through its message loop, so it runs on the UI thread).
 var winEventCB = windows.NewCallback(func(hook, event, hwnd, idObject, idChild, thread, ms uintptr) uintptr {
-	if o := theOverlay; o != nil && o.priv != nil && hwnd != 0 {
-		o.privEvent(uint32(event), hwnd, int32(idObject))
+	if h := theHost; h != nil && hwnd != 0 {
+		h.event(uint32(event), hwnd, int32(idObject))
 	}
 	return 0
 })
 
-func installHooks() (hooks []uintptr) {
+func installHooks(skipOwn bool) (hooks []uintptr) {
+	flags := uintptr(winEventOutOfContext)
+	if skipOwn {
+		flags |= winEventSkipOwnProcess
+	}
 	for _, r := range [][2]uintptr{
 		{eventSystemForeground, eventSystemForeground},
 		{eventSystemMoveSizeBeg, eventSystemMoveSizeEnd},
@@ -359,7 +363,7 @@ func installHooks() (hooks []uintptr) {
 		{eventObjectDestroy, eventObjectHide},
 		{eventObjectLocation, eventObjectLocation},
 	} {
-		h, _, _ := pSetWinEventHook.Call(r[0], r[1], 0, winEventCB, 0, 0, winEventOutOfContext|winEventSkipOwnProcess)
+		h, _, _ := pSetWinEventHook.Call(r[0], r[1], 0, winEventCB, 0, 0, flags)
 		if h != 0 {
 			hooks = append(hooks, h)
 		}
