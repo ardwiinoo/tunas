@@ -31,13 +31,16 @@ type WinInfo struct {
 	Exe      string // the file name of the process ("WhatsApp.Root.exe"), "" when it cannot be read
 	Class    string
 	Visible  bool
-	Iconic   bool // minimized
-	Cloaked  bool // on another virtual desktop or hidden by the shell
-	Owned    bool // has an owner window (a dialog, a popup)
-	Tool     bool // WS_EX_TOOLWINDOW
-	Topmost  bool // WS_EX_TOPMOST
-	Bounds   PxRect
+	Iconic   bool    // minimized
+	Cloaked  bool    // on another virtual desktop or hidden by the shell
+	Owned    bool    // has an owner window (a dialog, a popup)
+	Tool     bool    // WS_EX_TOOLWINDOW
+	Topmost  bool    // WS_EX_TOPMOST
+	Bounds   PxRect  // the visible frame (DWMWA_EXTENDED_FRAME_BOUNDS), or the whole GetWindowRect when Fallback
 	DPIScale float64 // device pixels per logical pixel (1 at 96 dpi); 0 = 1
+	Zoomed   bool    // maximized
+	Fallback bool    // DWM did not answer: Bounds is GetWindowRect, a little larger than what is seen
+	Clip     PxRect  // the area of the monitor the curtain may use (the work area when maximized, the monitor when full screen); empty = no limit
 }
 
 // WindowSystem is everything the curtain asks of the desktop.
@@ -81,23 +84,59 @@ func Covered(w WinInfo) bool { return w.Visible && !w.Iconic && !w.Cloaked && !w
 // window; 32 px is the height of a WinUI title bar.
 const titleLogical = 32
 
+// ListGeo is where the list of chats is inside the window, in logical px from its left
+// edge: the icon rail on the left is not part of it. The numbers come from the owner's
+// computer (the tray item "Atur daftar chat…" measures them).
+type ListGeo struct{ Left, Width int }
+
 // ZoneRect is the part of a window the curtain covers: the whole window under its title
-// bar (zone all), the list of chats on the left (list) or the chat on the right (chat).
-// The result is always inside b.
-func ZoneRect(b PxRect, zone string, listFrac, scale float64) PxRect {
+// bar (zone all), the list of chats (list) or the chat on the right of it (chat). The list
+// is at an absolute place (ListGeo x the scale of the window), not a share of the width.
+// The result is inside the window and inside w.Clip. When DWM gave no frame (Fallback) the
+// whole rectangle is covered, title bar included: a curtain too big is better than a gap.
+func ZoneRect(w WinInfo, zone string, g ListGeo) PxRect {
+	b := w.Bounds
+	scale := w.DPIScale
 	if scale <= 0 {
 		scale = 1
 	}
-	title := min(int(titleLogical*scale+0.5), b.H)
-	r := PxRect{X: b.X, Y: b.Y + title, W: b.W, H: b.H - title}
-	listW := min(max(int(float64(b.W)*listFrac+0.5), 0), b.W)
-	switch zone {
-	case "list":
-		r.W = listW
-	case "chat":
-		r.X, r.W = b.X+listW, b.W-listW
+	var r PxRect
+	if w.Fallback {
+		r = b
+	} else {
+		title := min(int(titleLogical*scale+0.5), b.H)
+		r = PxRect{X: b.X, Y: b.Y + title, W: b.W, H: b.H - title}
+		left := min(max(int(float64(g.Left)*scale+0.5), 0), b.W)
+		right := min(left+max(int(float64(g.Width)*scale+0.5), 0), b.W)
+		switch zone {
+		case "list":
+			if right-left <= 0 {
+				break // no list to speak of in so narrow a window: cover it all
+			}
+			r.X, r.W = b.X+left, right-left
+		case "chat":
+			r.X, r.W = b.X+right, b.W-right
+		}
 	}
-	return r
+	return clipRect(r, w.Clip)
+}
+
+// clipRect is r inside c; an empty c is no limit.
+func clipRect(r, c PxRect) PxRect {
+	if c.Empty() || r.Empty() {
+		return r
+	}
+	x0, y0 := max(r.X, c.X), max(r.Y, c.Y)
+	x1, y1 := min(r.X+r.W, c.X+c.W), min(r.Y+r.H, c.Y+c.H)
+	if x1 <= x0 || y1 <= y0 {
+		return PxRect{}
+	}
+	return PxRect{x0, y0, x1 - x0, y1 - y0}
+}
+
+// inflate widens r by n px on every side (inside clip).
+func inflate(r PxRect, n int, clip PxRect) PxRect {
+	return clipRect(PxRect{r.X - n, r.Y - n, r.W + 2*n, r.H + 2*n}, clip)
 }
 
 // ---- where the curtain goes in the Z order ----
@@ -279,11 +318,14 @@ func (c *Curtain) Toggle(now time.Time) {
 // PrivacyPrefs are the choices made in the tray menu. They are kept in the agent's buffer
 // (not in config.yaml, which the agent never writes) and win over the file.
 type PrivacyPrefs struct {
-	Enabled  *bool               `json:"enabled,omitempty"`
-	Zone     string              `json:"zone,omitempty"`
-	Reveal   string              `json:"reveal,omitempty"`
-	Disabled []string            `json:"disabled,omitempty"` // names of apps switched off
-	Extra    []config.PrivacyApp `json:"extra,omitempty"`    // apps added with "Tambahkan aplikasi di depan"
+	Enabled   *bool               `json:"enabled,omitempty"`
+	Zone      string              `json:"zone,omitempty"`
+	Look      string              `json:"look,omitempty"`
+	ListLeft  int                 `json:"list_left_px,omitempty"` // from "Atur daftar chat…"; 0 = the file's
+	ListWidth int                 `json:"list_width_px,omitempty"`
+	Reveal    string              `json:"reveal,omitempty"`
+	Disabled  []string            `json:"disabled,omitempty"` // names of apps switched off
+	Extra     []config.PrivacyApp `json:"extra,omitempty"`    // apps added with "Tambahkan aplikasi di depan"
 }
 
 // Effective is the config with the choices of the owner on top.
@@ -294,6 +336,15 @@ func (p PrivacyPrefs) Effective(c config.AgentPrivacy) config.AgentPrivacy {
 	switch p.Zone {
 	case "all", "list", "chat":
 		c.Zone = p.Zone
+	}
+	switch p.Look {
+	case config.LookAurora, config.LookMono, config.LookNoir:
+		c.Look = p.Look
+	}
+	if p.ListLeft > 0 && p.ListWidth > 0 {
+		if l, w := p.ListLeft, p.ListWidth; l > config.ListLeftMin && l <= config.ListLeftMax && w >= config.ListWidthMin && w <= config.ListWidthMax {
+			c.ListLeftPx, c.ListWidthPx = l, w
+		}
 	}
 	switch p.Reveal {
 	case "hover", "click", "hotkey":

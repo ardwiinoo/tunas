@@ -132,6 +132,11 @@ const (
 	CmdPrivRevealClick
 	CmdPrivRevealHotkey
 	CmdPrivAdd
+	CmdPrivStyleFrost
+	CmdPrivLookAurora
+	CmdPrivLookMono
+	CmdPrivLookNoir
+	CmdPrivCalibrate
 	CmdCharacter
 	CmdLog
 	CmdConfigDir
@@ -148,6 +153,7 @@ type PrivacyMenu struct {
 	Enabled      bool
 	Paused       bool
 	Zone         string // all | list | chat
+	Look         string // aurora | mono | noir
 	Reveal       string // hover | click | hotkey
 	Apps         []PrivacyAppItem
 	HotkeyBroken bool   // the hotkey could not be registered

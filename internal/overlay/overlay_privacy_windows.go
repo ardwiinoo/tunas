@@ -4,6 +4,7 @@ package overlay
 
 import (
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -12,6 +13,111 @@ import (
 	"github.com/ardwiinoo/tunas/internal/config"
 )
 
+// privHost is the Windows side of the curtains that needs a window of its own to get its
+// timer and hotkey messages: the hooks, the timer, the throttle of the position events. It
+// does not depend on the Overlay, so a test can run it against a window it makes itself.
+type privHost struct {
+	hwnd     uintptr // the window that gets the timer (the overlay window)
+	log      *slog.Logger
+	priv     *Privacy
+	painter  *winPainter
+	hooks    []uintptr
+	dirty    bool          // a window moved faster than it was followed: lay out at the next tick
+	every    time.Duration // the timer period now
+	lastMove time.Time
+	skipOwn  bool // WINEVENT_SKIPOWNPROCESS (a test lets its own window be a target)
+}
+
+var theHost *privHost // the hook and the curtain windows' procedure need a global
+
+// start installs the hooks and sets the timer.
+func (h *privHost) start() {
+	theHost = h
+	h.hooks = installHooks(h.skipOwn)
+	if len(h.hooks) == 0 {
+		h.log.Warn("privacy curtain: no window hooks, only the 3 s scan")
+	}
+	h.schedule(time.Now())
+}
+
+func (h *privHost) stop() {
+	for _, k := range h.hooks {
+		pUnhookWinEvent.Call(k) //nolint:errcheck
+	}
+	h.hooks = nil
+	pKillTimer.Call(h.hwnd, privTimerID) //nolint:errcheck
+	if theHost == h {
+		theHost = nil
+	}
+}
+
+// schedule sets the timer to the rate the curtains want: 20 a second while a covered
+// window is closed, less while it is open, the slow scan otherwise.
+func (h *privHost) schedule(now time.Time) {
+	next := h.priv.Tick(now)
+	if h.dirty {
+		next = min(next, privEventMinGap)
+	}
+	if next != h.every {
+		h.every = next
+		pSetTimer.Call(h.hwnd, privTimerID, uintptr(next.Milliseconds()), 0) //nolint:errcheck
+	}
+}
+
+// tick runs on the timer.
+func (h *privHost) tick(now time.Time) {
+	if h.dirty {
+		h.dirty = false
+		h.priv.Event(EvForeground, 0, now) // lay every curtain out again
+	}
+	h.schedule(now)
+}
+
+// event turns a window event into a curtain event. Position changes are at most one in 16
+// ms for a window (about 60 a second); the rest wait for the next timer tick.
+func (h *privHost) event(event uint32, w uintptr, idObject int32) {
+	now := time.Now()
+	switch event {
+	case eventSystemForeground:
+		h.priv.Event(EvForeground, w, now)
+	case eventObjectShow:
+		if idObject == objidWindow && isRoot(w) {
+			h.priv.Event(EvShow, w, now)
+		}
+	case eventObjectHide, eventObjectDestroy:
+		if idObject == objidWindow {
+			h.priv.Event(EvGone, w, now)
+		}
+	case eventSystemMoveSizeBeg, eventSystemMoveSizeEnd:
+		ev := EvMoveStart
+		if event == eventSystemMoveSizeEnd {
+			ev = EvMoveEnd
+		}
+		if h.priv.Tracks(w) {
+			h.priv.Event(ev, w, now)
+		}
+	case eventObjectLocation, eventSystemMinimizeBeg, eventSystemMinimizeEnd:
+		if event == eventObjectLocation && idObject != objidWindow {
+			return // a caret or the mouse cursor moved
+		}
+		if !h.priv.Tracks(w) {
+			return
+		}
+		if now.Sub(h.lastMove) < privEventMinGap {
+			h.dirty = true // the timer lays it out in 16 ms: schedule below makes sure it is set
+		} else {
+			h.lastMove = now
+			h.priv.Event(EvChange, w, now)
+		}
+	}
+	h.schedule(now)
+}
+
+func isRoot(h uintptr) bool {
+	r, _, _ := pGetAncestor.Call(h, gaRoot)
+	return r == h
+}
+
 // ConfigurePrivacy sets the privacy curtain from the config (call before Run).
 func (o *Overlay) ConfigurePrivacy(cfg config.AgentPrivacy) { o.privCfg = cfg }
 
@@ -19,13 +125,13 @@ func (o *Overlay) ConfigurePrivacy(cfg config.AgentPrivacy) { o.privCfg = cfg }
 // listed app is open: the hooks wake it only for the events that concern such a window, and
 // the slow scan (3 s) is a backup for a missed event.
 func (o *Overlay) privStart() {
-	painter, err := newWinPainter(o.privCfg.Strength)
+	painter, err := newWinPainter()
 	if err != nil {
 		o.log.Warn("privacy curtain unavailable", "err", err.Error())
 		return
 	}
-	o.privPainter = painter
 	o.priv = NewPrivacy(newWinSys(), painter, o.log, windows.GetCurrentProcessId())
+	o.ph = &privHost{hwnd: o.hwnd, log: o.log, priv: o.priv, painter: painter, skipOwn: true}
 	if o.LoadPrivacyPrefs != nil {
 		if s := o.LoadPrivacyPrefs(); s != "" {
 			if json.Unmarshal([]byte(s), &o.privPrefs) != nil {
@@ -42,92 +148,33 @@ func (o *Overlay) privStart() {
 		}
 	}
 	o.priv.Configure(o.privCfg, o.privPrefs, paused, o.animationsOn(), time.Now())
-	o.privHooks = installHooks()
-	if len(o.privHooks) == 0 {
-		o.log.Warn("privacy curtain: no window hooks, only the 3 s scan")
-	}
-	o.privSchedule(time.Now())
+	o.ph.start()
 }
 
 func (o *Overlay) animationsOn() bool { return !o.p.NoAnimations }
 
 func (o *Overlay) privStop() {
-	for _, h := range o.privHooks {
-		pUnhookWinEvent.Call(h) //nolint:errcheck
+	if o.ph == nil {
+		return
 	}
-	o.privHooks = nil
+	o.ph.stop()
 	if o.privHotkeyOK {
 		pUnregisterHotKey.Call(o.hwnd, privHotkeyID) //nolint:errcheck
 	}
-	pKillTimer.Call(o.hwnd, privTimerID) //nolint:errcheck
-	if o.priv != nil {
-		o.priv.Configure(o.privCfg, PrivacyPrefs{}, true, false, time.Now()) // removes every curtain
-	}
-	if o.privPainter != nil {
-		o.privPainter.close()
-	}
+	o.priv.Configure(o.privCfg, PrivacyPrefs{}, true, false, time.Now()) // removes every curtain
+	o.ph.painter.close()
 }
 
-// privSchedule sets the timer to the rate the curtains want: 20 a second while a covered
-// window is closed, less while it is open, the slow scan otherwise.
 func (o *Overlay) privSchedule(now time.Time) {
-	if o.priv == nil {
-		return
-	}
-	next := o.priv.Tick(now)
-	if o.privDirty {
-		next = min(next, privEventMinGap)
-	}
-	if next != o.privEvery {
-		o.privEvery = next
-		pSetTimer.Call(o.hwnd, privTimerID, uintptr(next.Milliseconds()), 0) //nolint:errcheck
+	if o.ph != nil {
+		o.ph.schedule(now)
 	}
 }
 
-// privTick runs on the timer.
 func (o *Overlay) privTick(now time.Time) {
-	if o.privDirty {
-		o.privDirty = false
-		o.priv.Event(EvForeground, 0, now) // lay every curtain out again
+	if o.ph != nil {
+		o.ph.tick(now)
 	}
-	o.privSchedule(now)
-}
-
-// privEvent turns a window event into a curtain event. Position changes are at most one
-// in 16 ms for a window (about 60 a second); the rest wait for the next timer tick.
-func (o *Overlay) privEvent(event uint32, h uintptr, idObject int32) {
-	now := time.Now()
-	switch event {
-	case eventSystemForeground:
-		o.priv.Event(EvForeground, h, now)
-	case eventObjectShow:
-		if idObject == objidWindow && o.isRoot(h) {
-			o.priv.Event(EvShow, h, now)
-		}
-	case eventObjectHide, eventObjectDestroy:
-		if idObject == objidWindow {
-			o.priv.Event(EvGone, h, now)
-		}
-	case eventObjectLocation, eventSystemMoveSizeBeg, eventSystemMoveSizeEnd, eventSystemMinimizeBeg, eventSystemMinimizeEnd:
-		if event == eventObjectLocation && idObject != objidWindow {
-			return // a caret or the mouse cursor moved
-		}
-		if !o.priv.Tracks(h) {
-			return
-		}
-		if now.Sub(o.privLastMove) < privEventMinGap {
-			o.privDirty = true
-			return
-		}
-		o.privLastMove = now
-		o.priv.Event(EvChange, h, now)
-	}
-	o.privSchedule(now)
-}
-
-func (o *Overlay) isRoot(h uintptr) bool {
-	r, _, _ := pGetAncestor.Call(h, gaRoot)
-	return r == h
 }
 
 // ---- the hotkey, the tray menu, what the owner chose ----
@@ -185,7 +232,7 @@ func (o *Overlay) privMenu() PrivacyMenu {
 		return PrivacyMenu{}
 	}
 	eff := o.priv.Settings()
-	m := PrivacyMenu{Show: true, Enabled: eff.Enabled, Paused: o.priv.Paused(), Zone: eff.Zone, Reveal: eff.Reveal,
+	m := PrivacyMenu{Show: true, Enabled: eff.Enabled, Paused: o.priv.Paused(), Zone: eff.Zone, Look: eff.Look, Reveal: eff.Reveal,
 		HotkeyBroken: o.privCfg.Hotkey != "" && !o.privHotkeyOK, Status: o.priv.Status()}
 	for _, a := range o.privPrefs.Effective(o.privCfg).Apps {
 		m.Apps = append(m.Apps, PrivacyAppItem{Name: a.Name, On: o.privPrefs.AppOn(a.Name)})
@@ -211,6 +258,12 @@ func (o *Overlay) privCommand(cmd int, now time.Time) bool {
 	case cmd >= CmdPrivZoneAll && cmd <= CmdPrivZoneChat:
 		o.privPrefs.Zone = [...]string{"all", "list", "chat"}[cmd-CmdPrivZoneAll]
 		o.privApply(now)
+	case cmd >= CmdPrivLookAurora && cmd <= CmdPrivLookNoir:
+		o.privPrefs.Look = [...]string{"aurora", "mono", "noir"}[cmd-CmdPrivLookAurora]
+		o.privApply(now)
+	case cmd == CmdPrivStyleFrost: // the only style until 21b
+	case cmd == CmdPrivCalibrate:
+		o.lcalBegin(now)
 	case cmd >= CmdPrivRevealHover && cmd <= CmdPrivRevealHotkey:
 		o.privPrefs.Reveal = [...]string{"hover", "click", "hotkey"}[cmd-CmdPrivRevealHover]
 		o.privApply(now)

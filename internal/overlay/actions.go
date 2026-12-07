@@ -125,8 +125,7 @@ func positionItems() []MenuItem {
 	}
 }
 
-// privacyItems is the submenu "Privasi" of the tray menu (Fase 21). The style (frost, and
-// acrylic after 21b) is chosen in config.yaml for now.
+// privacyItems is the submenu "Privasi" of the tray menu (Fase 21).
 func privacyItems(m PrivacyMenu) []MenuItem {
 	check := func(cur, v string) bool { return cur == v }
 	apps := []MenuItem{{Text: "Belum ada aplikasi", Grayed: true}}
@@ -141,6 +140,15 @@ func privacyItems(m PrivacyMenu) []MenuItem {
 		{ID: CmdPrivEnabled, Text: "Tirai aktif", Checked: m.Enabled},
 		{ID: CmdPrivPause, Text: "Matikan tirai sampai saya nyalakan lagi", Checked: m.Paused, Grayed: !m.Enabled},
 		{Sep: true},
+		{Text: "Gaya", Sub: []MenuItem{
+			{ID: CmdPrivStyleFrost, Text: "Frost (kaca buram)", Checked: true},
+			{Text: "Acrylic (belum tersedia)", Grayed: true},
+		}},
+		{Text: "Tampilan", Sub: []MenuItem{
+			{ID: CmdPrivLookAurora, Text: "Aurora", Checked: check(m.Look, "aurora")},
+			{ID: CmdPrivLookMono, Text: "Mono", Checked: check(m.Look, "mono")},
+			{ID: CmdPrivLookNoir, Text: "Noir", Checked: check(m.Look, "noir")},
+		}},
 		{Text: "Zona", Sub: []MenuItem{
 			{ID: CmdPrivZoneAll, Text: "Seluruh jendela", Checked: check(m.Zone, "all")},
 			{ID: CmdPrivZoneList, Text: "Daftar chat saja", Checked: check(m.Zone, "list")},
@@ -152,7 +160,8 @@ func privacyItems(m PrivacyMenu) []MenuItem {
 			{ID: CmdPrivRevealHotkey, Text: "Tombol pintas saja", Checked: check(m.Reveal, "hotkey")},
 		}},
 		{Text: "Aplikasi", Sub: apps},
-		{ID: CmdPrivAdd, Text: "Tambahkan aplikasi di depan (hitung mundur 3 detik)"},
+		{ID: CmdPrivAdd, Text: "Tambahkan aplikasi di depan (3 detik)"},
+		{ID: CmdPrivCalibrate, Text: "Atur daftar chat…", Grayed: !m.Enabled},
 	}
 	if m.HotkeyBroken {
 		items = append(items, MenuItem{Text: "Tombol pintas tidak terpasang (dipakai aplikasi lain)", Grayed: true})

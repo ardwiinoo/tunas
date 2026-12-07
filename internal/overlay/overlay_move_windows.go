@@ -186,6 +186,7 @@ func (o *Overlay) cancelMove(now time.Time) {
 // tickMove cancels the drag on Esc (the window has no focus, so the state of the key is
 // read, only while a drag is on) and ends the keyboard mode after 30 s without a key.
 func (o *Overlay) tickMove(now time.Time) {
+	o.tickLcal(now)
 	if o.mdrag != nil {
 		if esc, _, _ := pGetAsyncKeyState.Call(vkEscape); esc&0x8000 != 0 {
 			o.cancelMove(now)

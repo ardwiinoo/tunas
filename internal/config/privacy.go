@@ -13,11 +13,14 @@ import (
 type AgentPrivacy struct {
 	Enabled         bool         `yaml:"enabled"`
 	Style           string       `yaml:"style"`    // frost (default); acrylic is the experiment of 21b
+	Look            string       `yaml:"look"`     // aurora (default) | mono | noir: the colours of frost
 	Strength        float64      `yaml:"strength"` // opacity of the curtain, 0.80 .. 0.99
 	Apps            []PrivacyApp `yaml:"apps"`
-	Zone            string       `yaml:"zone"` // all | list | chat
-	ListWidthFrac   float64      `yaml:"list_width_frac"`
-	Reveal          string       `yaml:"reveal"` // hover | click | hotkey
+	Zone            string       `yaml:"zone"`          // list (default) | all | chat
+	ListLeftPx      int          `yaml:"list_left_px"`  // where the chat list starts in the window, logical px (past the icon rail)
+	ListWidthPx     int          `yaml:"list_width_px"` // how wide the chat list is, logical px
+	RowHeightPx     int          `yaml:"row_height_px"` // the height of the strip that opens under the cursor in the list
+	Reveal          string       `yaml:"reveal"`        // hover | click | hotkey
 	RevealDelayMs   int          `yaml:"reveal_delay_ms"`
 	ReblurAfterS    int          `yaml:"reblur_after_s"`
 	ReblurOnLeaveMs int          `yaml:"reblur_on_leave_ms"`
@@ -32,14 +35,30 @@ type PrivacyApp struct {
 	Class string   `yaml:"class"`
 }
 
+// DefaultStrength is how opaque the curtain is. It was 0.94 in 21a; at that value 6 % of the
+// chat still showed through, enough to read a contact name on a screenshot (see
+// docs/DECISIONS.md), so it is 0.97 now.
+const DefaultStrength = 0.97
+
+// The looks of frost and the range of the list geometry (also used for what the owner sets
+// with "Atur daftar chat…").
+const (
+	LookAurora = "aurora"
+	LookMono   = "mono"
+	LookNoir   = "noir"
+
+	ListLeftMin, ListLeftMax   = 0, 600
+	ListWidthMin, ListWidthMax = 120, 1200
+)
+
 // DefaultPrivacy is the default: WhatsApp Desktop. WhatsApp is installed as a Store
 // package; its process is WhatsApp.Root.exe and its main window has the class of a WinUI
 // window (read on a real installation, see docs/DECISIONS.md).
 func DefaultPrivacy() AgentPrivacy {
 	return AgentPrivacy{
-		Enabled: true, Style: "frost", Strength: 0.94,
+		Enabled: true, Style: "frost", Look: "aurora", Strength: DefaultStrength,
 		Apps: []PrivacyApp{{Name: "WhatsApp", Exe: []string{"WhatsApp.exe", "WhatsApp.Root.exe"}, Class: "WinUIDesktopWin32WindowClass"}},
-		Zone: "all", ListWidthFrac: 0.33, Reveal: "hover",
+		Zone: "list", ListLeftPx: 68, ListWidthPx: 380, RowHeightPx: 76, Reveal: "hover",
 		RevealDelayMs: 250, ReblurAfterS: 8, ReblurOnLeaveMs: 400, Hotkey: "Ctrl+Alt+B",
 	}
 }
@@ -104,13 +123,24 @@ func (p AgentPrivacy) validate() []error {
 	if p.Strength < 0.80 || p.Strength > 0.99 {
 		bad("strength must be 0.80..0.99")
 	}
+	switch p.Look {
+	case LookAurora, LookMono, LookNoir:
+	default:
+		bad("look %q invalid (use aurora, mono or noir)", p.Look)
+	}
 	switch p.Zone {
 	case "all", "list", "chat":
 	default:
-		bad("zone %q invalid (use all, list or chat)", p.Zone)
+		bad("zone %q invalid (use list, all or chat)", p.Zone)
 	}
-	if p.ListWidthFrac < 0.15 || p.ListWidthFrac > 0.60 {
-		bad("list_width_frac must be 0.15..0.60")
+	if p.ListLeftPx < ListLeftMin || p.ListLeftPx > ListLeftMax {
+		bad("list_left_px must be 0..600")
+	}
+	if p.ListWidthPx < ListWidthMin || p.ListWidthPx > ListWidthMax {
+		bad("list_width_px must be 120..1200")
+	}
+	if p.RowHeightPx < 30 || p.RowHeightPx > 300 {
+		bad("row_height_px must be 30..300")
 	}
 	switch p.Reveal {
 	case "hover", "click", "hotkey":
