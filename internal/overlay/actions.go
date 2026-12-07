@@ -40,6 +40,9 @@ func Actions(i MenuInfo) []Action {
 		Action{MenuItem: MenuItem{ID: CmdMoveKeys, Text: "Pindahkan dengan keyboard…"}, Quick: true},
 		tray(MenuItem{Text: "Posisi", Sub: positionItems()}),
 	}
+	if i.Privacy.Show {
+		out = append(out, tray(MenuItem{Text: "Privasi", Sub: privacyItems(i.Privacy)}))
+	}
 	if i.GameOn {
 		out = append(out, both(MenuItem{ID: CmdWater, Text: "Siram"}))
 	}
@@ -120,4 +123,39 @@ func positionItems() []MenuItem {
 		{ID: CmdMoveKeys, Text: "Pindahkan dengan keyboard…"},
 		{ID: CmdPosReset, Text: "Kembalikan ke bawaan"},
 	}
+}
+
+// privacyItems is the submenu "Privasi" of the tray menu (Fase 21). The style (frost, and
+// acrylic after 21b) is chosen in config.yaml for now.
+func privacyItems(m PrivacyMenu) []MenuItem {
+	check := func(cur, v string) bool { return cur == v }
+	apps := []MenuItem{{Text: "Belum ada aplikasi", Grayed: true}}
+	if len(m.Apps) > 0 {
+		apps = apps[:0]
+		for i, a := range m.Apps {
+			apps = append(apps, MenuItem{ID: CmdPrivApp0 + i, Text: a.Name, Checked: a.On})
+		}
+	}
+	items := []MenuItem{
+		{Text: m.Status, Grayed: true},
+		{ID: CmdPrivEnabled, Text: "Tirai aktif", Checked: m.Enabled},
+		{ID: CmdPrivPause, Text: "Matikan tirai sampai saya nyalakan lagi", Checked: m.Paused, Grayed: !m.Enabled},
+		{Sep: true},
+		{Text: "Zona", Sub: []MenuItem{
+			{ID: CmdPrivZoneAll, Text: "Seluruh jendela", Checked: check(m.Zone, "all")},
+			{ID: CmdPrivZoneList, Text: "Daftar chat saja", Checked: check(m.Zone, "list")},
+			{ID: CmdPrivZoneChat, Text: "Isi chat saja", Checked: check(m.Zone, "chat")},
+		}},
+		{Text: "Cara membuka", Sub: []MenuItem{
+			{ID: CmdPrivRevealHover, Text: "Arahkan kursor", Checked: check(m.Reveal, "hover")},
+			{ID: CmdPrivRevealClick, Text: "Klik tirai", Checked: check(m.Reveal, "click")},
+			{ID: CmdPrivRevealHotkey, Text: "Tombol pintas saja", Checked: check(m.Reveal, "hotkey")},
+		}},
+		{Text: "Aplikasi", Sub: apps},
+		{ID: CmdPrivAdd, Text: "Tambahkan aplikasi di depan (hitung mundur 3 detik)"},
+	}
+	if m.HotkeyBroken {
+		items = append(items, MenuItem{Text: "Tombol pintas tidak terpasang (dipakai aplikasi lain)", Grayed: true})
+	}
+	return items
 }

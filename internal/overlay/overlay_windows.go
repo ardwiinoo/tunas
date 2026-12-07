@@ -275,6 +275,22 @@ type Overlay struct {
 	// WaterFn waters Tunas (the agent); nil = no game.
 	WaterFn func()
 
+	// Fase 21: the privacy curtain over chat apps. The choices of the owner and the pause are
+	// kept in the agent's buffer (not on the server).
+	LoadPrivacyPrefs  func() string
+	SavePrivacyPrefs  func(string)
+	LoadPrivacyPaused func() bool
+	SavePrivacyPaused func(bool)
+	privCfg           config.AgentPrivacy
+	privPrefs         PrivacyPrefs
+	priv              *Privacy
+	privPainter       *winPainter
+	privHooks         []uintptr
+	privHotkeyOK      bool
+	privDirty         bool          // a window moved faster than the curtain was moved: lay out at the next tick
+	privEvery         time.Duration // the timer period now
+	privLastMove      time.Time
+
 	// worklog calendar card (nil = closed)
 	cal   *Calendar
 	calCh chan calResult
@@ -414,6 +430,8 @@ func (o *Overlay) Run(ctx context.Context) error {
 
 	o.trayInit()
 	defer o.trayRemove()
+	o.privStart()
+	defer o.privStop()
 	if o.CharacterOff {
 		o.log.Info("overlay disabled in config: tray icon only")
 	} else if r, _, err := pRegisterHotKey.Call(hwnd, hotkeyID, modAlt|modNoRepeat, vkSpace); r == 0 {
@@ -449,7 +467,14 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 	now := time.Now()
 	switch msg {
 	case wmTimer:
-		o.tick(now)
+		switch wp {
+		case privTimerID:
+			o.privTick(now)
+		case privAddTimerID:
+			o.privLearn(now)
+		default:
+			o.tick(now)
+		}
 		return 0
 	case wmDisplayChange, wmDpiChanged: // a screen changed: the character goes where its saved position says
 		o.place()
@@ -457,6 +482,10 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		o.sync(now)
 		return 0
 	case wmHotkey:
+		if wp == privHotkeyID {
+			o.privHotkey(now)
+			return 0
+		}
 		if o.jokeImg.Active() { // the hotkey closes a joke picture
 			o.jokeImg.Close()
 			o.sync(now)

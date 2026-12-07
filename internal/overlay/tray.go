@@ -123,11 +123,42 @@ const (
 	CmdMonitorNext
 	CmdMoveKeys
 	CmdPosReset
+	CmdPrivEnabled
+	CmdPrivPause
+	CmdPrivZoneAll
+	CmdPrivZoneList
+	CmdPrivZoneChat
+	CmdPrivRevealHover
+	CmdPrivRevealClick
+	CmdPrivRevealHotkey
+	CmdPrivAdd
 	CmdCharacter
 	CmdLog
 	CmdConfigDir
 	CmdQuit
 )
+
+// CmdPrivApp0 is the first of the commands that switch one app of the privacy curtain on
+// or off (CmdPrivApp0 + the index in the list).
+const CmdPrivApp0 = 1000
+
+// PrivacyMenu is what the Privasi submenu shows (Fase 21).
+type PrivacyMenu struct {
+	Show         bool // the curtain exists (Windows, started)
+	Enabled      bool
+	Paused       bool
+	Zone         string // all | list | chat
+	Reveal       string // hover | click | hotkey
+	Apps         []PrivacyAppItem
+	HotkeyBroken bool   // the hotkey could not be registered
+	Status       string // "Tirai: aktif, 1 jendela"
+}
+
+// PrivacyAppItem is one app of the list.
+type PrivacyAppItem struct {
+	Name string
+	On   bool
+}
 
 // MenuItem is one line of the tray menu.
 type MenuItem struct {
@@ -159,4 +190,5 @@ type MenuInfo struct {
 	GameOn          bool   // the watering game is on (Fase 12f)
 	DNDUntil        string // "HH:MM" while do-not-disturb is on, else ""
 	BubbleSize      string // "" for the default size, else "420×200"
+	Privacy         PrivacyMenu
 }
