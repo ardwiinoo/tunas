@@ -3,8 +3,10 @@
 package overlay
 
 import (
+	"runtime"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/ardwiinoo/tunas/internal/config"
 )
@@ -66,4 +68,57 @@ func TestRealIdleIsSane(t *testing.T) {
 	if d < 0 || d > 400*24*time.Hour {
 		t.Fatalf("idle %v", d)
 	}
+}
+
+// TestRealCurtainWindow makes one small real curtain for a moment (a frosted rectangle of
+// 160x90 px near the top left of the screen, about 0.3 s) and checks that Windows accepted
+// everything: the window shows, has the size asked for, never takes the focus, and the
+// layered update worked at several opacities.
+func TestRealCurtainWindow(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	p, err := newWinPainter(0.94)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.close()
+	id := p.Create()
+	if id == 0 {
+		t.Fatal("no window")
+	}
+	fg, _, _ := pGetForegroundWindow.Call()
+	r := PxRect{X: 40, Y: 40, W: 160, H: 90}
+	for _, op := range []float64{1, 0.5, 0} {
+		p.Update(id, r, op, ZOrder{After: InsertTop})
+	}
+	p.Update(id, r, 1, ZOrder{Skip: true})
+	if p.failed != 0 {
+		t.Fatalf("UpdateLayeredWindow failed %d times", p.failed)
+	}
+	if v, _, _ := pIsWindowVisible.Call(id); v == 0 {
+		t.Fatal("the curtain is not shown")
+	}
+	var rc rect32
+	user32.NewProc("GetWindowRect").Call(id, uintptr(unsafe.Pointer(&rc))) //nolint:errcheck
+	if int(rc.Left) != r.X || int(rc.Top) != r.Y || int(rc.Right-rc.Left) != r.W || int(rc.Bottom-rc.Top) != r.H {
+		t.Fatalf("window at %+v", rc)
+	}
+	ex, _, _ := pGetWindowLongW.Call(id, ^uintptr(19))
+	if ex&wsExLayered == 0 || ex&wsExNoAct == 0 || ex&wsExToolWindow == 0 || ex&wsExTopmost != 0 {
+		t.Fatalf("extended style %#x: needs layered, no-activate, tool window, and not topmost", ex)
+	}
+	if now, _, _ := pGetForegroundWindow.Call(); now != fg {
+		t.Fatal("the curtain took the focus")
+	}
+	// the Windows desktop sees it as a top-level window of this process, on top of the normal ones
+	ws := newWinSys()
+	w, ok := ws.Info(id)
+	if !ok || w.Pid != ws.self || w.Class != curtainClass || !w.Visible {
+		t.Fatalf("seen as %+v", w)
+	}
+	p.Hide(id)
+	if v, _, _ := pIsWindowVisible.Call(id); v != 0 {
+		t.Fatal("Hide left it shown")
+	}
+	time.Sleep(50 * time.Millisecond)
 }

@@ -216,6 +216,7 @@ type winPainter struct {
 	surfs    map[uintptr]*curtainSurf
 	dark     bool
 	strength float64
+	failed   int // calls of UpdateLayeredWindow that did not work
 }
 
 func newWinPainter(strength float64) (*winPainter, error) {
@@ -308,8 +309,10 @@ func (p *winPainter) Update(id uintptr, r PxRect, opacity float64, z ZOrder) {
 	defer pReleaseDC.Call(0, screen) //nolint:errcheck
 	pos, sz, src := point32{int32(r.X), int32(r.Y)}, size32{int32(r.W), int32(r.H)}, point32{}
 	blend := [4]byte{0, 0, byte(opacity*255 + 0.5), acSrcAlpha} // AC_SRC_OVER, 0, SourceConstantAlpha, AC_SRC_ALPHA
-	pUpdateLayeredWindow.Call(id, screen, uintptr(unsafe.Pointer(&pos)), uintptr(unsafe.Pointer(&sz)),
-		s.memDC, uintptr(unsafe.Pointer(&src)), 0, uintptr(unsafe.Pointer(&blend)), ulwAlpha) //nolint:errcheck
+	if r, _, _ := pUpdateLayeredWindow.Call(id, screen, uintptr(unsafe.Pointer(&pos)), uintptr(unsafe.Pointer(&sz)),
+		s.memDC, uintptr(unsafe.Pointer(&src)), 0, uintptr(unsafe.Pointer(&blend)), ulwAlpha); r == 0 {
+		p.failed++
+	}
 }
 
 func (p *winPainter) Hide(id uintptr) { pShowWindow.Call(id, swHide) } //nolint:errcheck
