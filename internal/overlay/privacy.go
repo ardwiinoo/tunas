@@ -98,6 +98,9 @@ func (p *Privacy) Settings() config.AgentPrivacy { return p.prefs.Effective(p.ba
 // Active says that curtains are being kept: switched on and not paused.
 func (p *Privacy) Active() bool { return p.Settings().Enabled && !p.paused }
 
+// Tracks says whether a window has a curtain.
+func (p *Privacy) Tracks(h uintptr) bool { _, ok := p.wins[h]; return ok }
+
 // Count is the number of windows that have a curtain.
 func (p *Privacy) Count() int { return len(p.wins) }
 

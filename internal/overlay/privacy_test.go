@@ -397,3 +397,83 @@ func TestSourceNeverReadsTitlesNorHidesFromCapture(t *testing.T) {
 		}
 	}
 }
+
+// ---- the tray menu ----
+
+func TestPrivacySubmenu(t *testing.T) {
+	m := PrivacyMenu{Show: true, Enabled: true, Zone: "list", Reveal: "click", Status: "Tirai: aktif, 1 jendela",
+		Apps: []PrivacyAppItem{{Name: "WhatsApp", On: true}, {Name: "Telegram", On: false}}}
+	info := MenuInfo{CharacterShown: true, Privacy: m}
+	var sub []MenuItem
+	for _, it := range TrayMenu(info) {
+		if it.Text == "Privasi" {
+			sub = it.Sub
+		}
+	}
+	if len(sub) == 0 {
+		t.Fatal("no Privasi submenu in the tray menu")
+	}
+	for _, it := range QuickMenu(info) {
+		if it.Text == "Privasi" {
+			t.Fatal("the quick menu of the character holds the privacy submenu")
+		}
+	}
+	flat := map[string]MenuItem{}
+	var walk func([]MenuItem)
+	walk = func(items []MenuItem) {
+		for _, it := range items {
+			flat[it.Text] = it
+			walk(it.Sub)
+		}
+	}
+	walk(sub)
+	for _, want := range []string{"Tirai aktif", "Matikan tirai sampai saya nyalakan lagi", "Tambahkan aplikasi di depan (hitung mundur 3 detik)", "Zona", "Cara membuka", "Aplikasi"} {
+		if _, ok := flat[want]; !ok {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if !flat["Tirai aktif"].Checked || !flat["Daftar chat saja"].Checked || flat["Seluruh jendela"].Checked || !flat["Klik tirai"].Checked {
+		t.Fatal("the checks do not show the settings")
+	}
+	if !flat["WhatsApp"].Checked || flat["Telegram"].Checked || flat["WhatsApp"].ID != CmdPrivApp0 || flat["Telegram"].ID != CmdPrivApp0+1 {
+		t.Fatalf("apps: %+v %+v", flat["WhatsApp"], flat["Telegram"])
+	}
+	if flat["Tirai: aktif, 1 jendela"].ID != 0 || !flat["Tirai: aktif, 1 jendela"].Grayed {
+		t.Fatal("the status line is not a command")
+	}
+	if (MenuInfo{CharacterShown: true}).Privacy.Show {
+		t.Fatal("shown without the curtain")
+	}
+	for _, it := range TrayMenu(MenuInfo{CharacterShown: true}) {
+		if it.Text == "Privasi" {
+			t.Fatal("the submenu appears while there is no curtain")
+		}
+	}
+	// a broken hotkey is said, an empty list too
+	b := privacyItems(PrivacyMenu{Show: true, HotkeyBroken: true})
+	last := b[len(b)-1]
+	if !last.Grayed || last.ID != 0 {
+		t.Fatalf("the broken hotkey is not told: %+v", last)
+	}
+}
+
+func TestPrivacyCommandIDsAreUnique(t *testing.T) {
+	seen := map[int]string{}
+	var walk func([]MenuItem)
+	walk = func(items []MenuItem) {
+		for _, it := range items {
+			if it.ID != 0 {
+				if prev, dup := seen[it.ID]; dup {
+					t.Errorf("id %d is %q and %q", it.ID, prev, it.Text)
+				}
+				seen[it.ID] = it.Text
+			}
+			walk(it.Sub)
+		}
+	}
+	walk(TrayMenu(MenuInfo{CharacterShown: true, FocusRunning: true, GameOn: true, DNDUntil: "10:00", AutostartAvail: true,
+		Privacy: PrivacyMenu{Show: true, Apps: []PrivacyAppItem{{Name: "a"}, {Name: "b"}}}}))
+	if CmdPrivApp0 <= CmdQuit {
+		t.Fatal("the app commands run into the fixed ones")
+	}
+}

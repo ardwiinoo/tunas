@@ -36,12 +36,20 @@ type Overlay struct {
 	SaveBubbleSize func(string)
 	LoadCharPos    func() string
 	SaveCharPos    func(string)
-	OnQuit         func()
-	LogPath        string
+
+	LoadPrivacyPrefs  func() string
+	SavePrivacyPrefs  func(string)
+	LoadPrivacyPaused func() bool
+	SavePrivacyPaused func(bool)
+	OnQuit            func()
+	LogPath           string
 }
 
 // Configure does nothing.
 func (*Overlay) Configure(time.Duration, time.Duration, bool, LoadingLines, LoadingStyle) {}
+
+// ConfigurePrivacy does nothing.
+func (*Overlay) ConfigurePrivacy(config.AgentPrivacy) {}
 
 // ConfigureSpeech does nothing.
 func (*Overlay) ConfigureSpeech(time.Duration, time.Duration, time.Duration) {}

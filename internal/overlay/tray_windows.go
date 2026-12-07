@@ -157,6 +157,7 @@ func (o *Overlay) menuInfo() MenuInfo {
 		HasLog: o.LogPath != "", HasConfigDir: o.tray.ConfigDir != "",
 		DNDUntil: o.dndText(),
 	}
+	info.Privacy = o.privMenu()
 	if !o.bsize.IsDefault() {
 		info.BubbleSize = fmt.Sprintf("%d×%d", o.bsize.W, o.bsize.H)
 	}
@@ -232,6 +233,9 @@ func (o *Overlay) appendItems(m uintptr, items []MenuItem) {
 
 func (o *Overlay) trayCommand(cmd int, info MenuInfo) {
 	now := time.Now()
+	if o.privCommand(cmd, now) {
+		return
+	}
 	switch cmd {
 	case CmdAutostart, CmdAutostartFix:
 		on := cmd == CmdAutostartFix || !info.AutostartOn
