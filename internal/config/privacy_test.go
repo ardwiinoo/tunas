@@ -1,0 +1,93 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestPrivacyDefaults(t *testing.T) {
+	c, err := ParseAgent(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := c.Privacy
+	if !p.Enabled || p.Style != "frost" || p.Strength != 0.94 || p.Zone != "all" || p.Reveal != "hover" ||
+		p.RevealDelayMs != 250 || p.ReblurAfterS != 8 || p.ReblurOnLeaveMs != 400 || p.Hotkey != "Ctrl+Alt+B" || p.ListWidthFrac != 0.33 {
+		t.Fatalf("defaults: %+v", p)
+	}
+	if len(p.Apps) != 1 || p.Apps[0].Name != "WhatsApp" || len(p.Apps[0].Exe) != 2 {
+		t.Fatalf("default app: %+v", p.Apps)
+	}
+}
+
+func TestPrivacyFromYAML(t *testing.T) {
+	c, err := ParseAgent([]byte(`
+privacy:
+  zone: list
+  reveal: hotkey
+  strength: 0.9
+  hotkey: ""
+  apps:
+    - {name: Telegram, exe: [Telegram.exe]}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := c.Privacy
+	if p.Zone != "list" || p.Reveal != "hotkey" || p.Hotkey != "" || p.Strength != 0.9 || p.ReblurAfterS != 8 {
+		t.Fatalf("%+v", p)
+	}
+	if len(p.Apps) != 1 || p.Apps[0].Name != "Telegram" {
+		t.Fatalf("a list in the file replaces the default list: %+v", p.Apps)
+	}
+}
+
+func TestPrivacyRejects(t *testing.T) {
+	cases := map[string]string{
+		"style":     "privacy: {style: blur}",
+		"strength1": "privacy: {strength: 0.5}",
+		"strength2": "privacy: {strength: 1}",
+		"zone":      "privacy: {zone: top}",
+		"frac":      "privacy: {list_width_frac: 0.9}",
+		"reveal":    "privacy: {reveal: always}",
+		"delay":     "privacy: {reveal_delay_ms: -1}",
+		"reblur":    "privacy: {reblur_after_s: 0}",
+		"leave":     "privacy: {reblur_on_leave_ms: 99999}",
+		"hotkey":    "privacy: {hotkey: B}",
+		"hotkey2":   "privacy: {hotkey: Ctrl+Alt}",
+		"noname":    "privacy: {apps: [{exe: [X.exe]}]}",
+		"noexe":     "privacy: {apps: [{name: X}]}",
+		"emptyexe":  "privacy: {apps: [{name: X, exe: [\"\"]}]}",
+		"path":      `privacy: {apps: [{name: X, exe: ['C:\x\X.exe']}]}`,
+	}
+	for name, y := range cases {
+		if _, err := ParseAgent([]byte(y)); err == nil {
+			t.Errorf("%s: expected an error", name)
+		} else if !strings.Contains(err.Error(), "privacy") && !strings.Contains(err.Error(), "hotkey") {
+			t.Errorf("%s: the message does not say what is wrong: %v", name, err)
+		}
+	}
+}
+
+func TestParseHotkey(t *testing.T) {
+	ok := map[string][2]uint32{
+		"Ctrl+Alt+B":         {HotCtrl | HotAlt, 'B'},
+		"ctrl+shift+9":       {HotCtrl | HotShift, '9'},
+		"Win+F12":            {HotWin, 0x7B},
+		"Alt+F1":             {HotAlt, 0x70},
+		" Ctrl + Alt + b ":   {HotCtrl | HotAlt, 'B'},
+		"Control+Shift+Z":    {HotCtrl | HotShift, 'Z'},
+		"Ctrl+Alt+Shift+F24": {HotCtrl | HotAlt | HotShift, 0x87},
+	}
+	for s, want := range ok {
+		m, vk, err := ParseHotkey(s)
+		if err != nil || m != want[0] || vk != want[1] {
+			t.Errorf("%q: %x %x %v, want %x %x", s, m, vk, err, want[0], want[1])
+		}
+	}
+	for _, s := range []string{"", "B", "Ctrl", "Ctrl+", "Ctrl+Ctrl+B", "Ctrl+F0", "Ctrl+F25", "Ctrl+F01", "Ctrl+Enter", "Foo+B", "Ctrl+Alt+BB", "Ctrl+Alt+-"} {
+		if _, _, err := ParseHotkey(s); err == nil {
+			t.Errorf("%q should be rejected", s)
+		}
+	}
+}

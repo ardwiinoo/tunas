@@ -34,6 +34,7 @@ type Agent struct {
 	Ambient               AgentAmbient        `yaml:"ambient"`
 	Battery               AgentBattery        `yaml:"battery"`
 	Jokes                 AgentJokes          `yaml:"jokes"`
+	Privacy               AgentPrivacy        `yaml:"privacy"`
 }
 
 // AgentAmbient limits the bubbles nobody asked for (Fase 12a): a daily budget,
@@ -195,6 +196,7 @@ func DefaultAgent() *Agent {
 		Projects:   AgentProjects{Editors: projects.DefaultEditors()},
 		Battery:    AgentBattery{Enabled: true, WarnPercent: 20, CriticalPercent: 10, GapMinutes: 30},
 		Jokes:      AgentJokes{MaxPerDay: 8, ClickOneIn: 4},
+		Privacy:    DefaultPrivacy(),
 		Ambient: AgentAmbient{QuietStart: "22:00", QuietEnd: "06:00", BudgetLow: 3, BudgetMid: 8, BudgetHigh: 15,
 			DNDApps:             []string{"Zoom.exe", "Teams.exe", "ms-teams.exe", "Webex.exe", "CiscoCollabHost.exe", "obs64.exe", "obs32.exe", "POWERPNT.EXE:slideshow"},
 			ReminderHoldMinutes: 30},
@@ -294,6 +296,7 @@ func (c *Agent) Validate() error {
 	if l := c.Loading; l.SlowAfterSeconds < 1 || l.VerySlowAfterSeconds <= l.SlowAfterSeconds || l.VerySlowAfterSeconds > 30 {
 		errs = append(errs, errors.New("loading: need 1 <= slow_after_seconds < very_slow_after_seconds <= 30"))
 	}
+	errs = append(errs, c.Privacy.validate()...)
 	switch c.Loading.Style {
 	case "dots", "text", "both":
 	default:
