@@ -552,3 +552,75 @@ func TestPrefsLookAndListGeometry(t *testing.T) {
 		}
 	}
 }
+
+// ---- "Atur daftar chat…" ----
+
+func TestListCalib(t *testing.T) {
+	def := ListGeo{68, 380}
+	c := NewListCalib(def, def, t0)
+	if a := c.Key(CkRight, false, false, t0); a != CaMoved || c.Left != 72 || c.Width != 376 {
+		t.Fatalf("left edge right: %+v (%v): the right edge must stay put", c.Geo(), a)
+	}
+	c.Key(CkLeft, true, false, t0)
+	if c.Left != 52 || c.Left+c.Width != 448 {
+		t.Fatalf("shift: %+v", c.Geo())
+	}
+	c.Key(CkTab, false, false, t0)
+	c.Key(CkRight, false, true, t0)
+	if c.Width != 397 || c.Left != 52 {
+		t.Fatalf("right edge, ctrl: %+v", c.Geo())
+	}
+	if a := c.Key(CkHome, false, false, t0); a != CaMoved || c.Geo() != def {
+		t.Fatalf("home: %+v", c.Geo())
+	}
+	if c.Key(CkEnter, false, false, t0) != CaSave || c.Key(CkEsc, false, false, t0) != CaCancel {
+		t.Fatal("enter and escape")
+	}
+}
+
+func TestListCalibStaysInRange(t *testing.T) {
+	c := NewListCalib(ListGeo{68, 380}, ListGeo{68, 380}, t0)
+	for i := 0; i < 200; i++ {
+		c.Key(CkLeft, true, false, t0)
+	}
+	if c.Left < 1 || c.Left+c.Width != 448 {
+		t.Fatalf("pushed to the left: %+v", c.Geo())
+	}
+	for i := 0; i < 200; i++ {
+		c.Key(CkRight, true, false, t0)
+	}
+	if c.Width < config.ListWidthMin || c.Left > config.ListLeftMax || c.Left+c.Width != 448 {
+		t.Fatalf("pushed to the right: %+v", c.Geo())
+	}
+	c.Key(CkTab, false, false, t0)
+	for i := 0; i < 200; i++ {
+		c.Key(CkRight, true, false, t0)
+	}
+	if c.Width != config.ListWidthMax {
+		t.Fatalf("widest: %+v", c.Geo())
+	}
+	for i := 0; i < 200; i++ {
+		c.Key(CkLeft, true, false, t0)
+	}
+	if c.Width != config.ListWidthMin {
+		t.Fatalf("narrowest: %+v", c.Geo())
+	}
+	// whatever was set is a value the settings accept
+	if e := (PrivacyPrefs{ListLeft: c.Left, ListWidth: c.Width}).Effective(config.DefaultPrivacy()); e.ListLeftPx != c.Left || e.ListWidthPx != c.Width {
+		t.Fatalf("%+v refused", c.Geo())
+	}
+}
+
+func TestListCalibGivesUpAfterAMinute(t *testing.T) {
+	c := NewListCalib(ListGeo{68, 380}, ListGeo{68, 380}, t0)
+	if c.Expired(t0.Add(59 * time.Second)) {
+		t.Fatal("too soon")
+	}
+	c.Key(CkTab, false, false, t0.Add(50*time.Second))
+	if c.Expired(t0.Add(100 * time.Second)) {
+		t.Fatal("a key restarts the wait")
+	}
+	if !c.Expired(t0.Add(111 * time.Second)) {
+		t.Fatal("never expires")
+	}
+}

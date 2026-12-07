@@ -437,7 +437,7 @@ func TestPrivacySubmenu(t *testing.T) {
 		}
 	}
 	walk(sub)
-	for _, want := range []string{"Tirai aktif", "Matikan tirai sampai saya nyalakan lagi", "Tambahkan aplikasi di depan (hitung mundur 3 detik)", "Zona", "Cara membuka", "Aplikasi"} {
+	for _, want := range []string{"Tirai aktif", "Matikan tirai sampai saya nyalakan lagi", "Tambahkan aplikasi di depan (3 detik)", "Atur daftar chat…", "Gaya", "Tampilan", "Aurora", "Mono", "Noir", "Frost (kaca buram)", "Zona", "Cara membuka", "Aplikasi"} {
 		if _, ok := flat[want]; !ok {
 			t.Errorf("missing %q", want)
 		}

@@ -232,7 +232,7 @@ func (o *Overlay) privMenu() PrivacyMenu {
 		return PrivacyMenu{}
 	}
 	eff := o.priv.Settings()
-	m := PrivacyMenu{Show: true, Enabled: eff.Enabled, Paused: o.priv.Paused(), Zone: eff.Zone, Reveal: eff.Reveal,
+	m := PrivacyMenu{Show: true, Enabled: eff.Enabled, Paused: o.priv.Paused(), Zone: eff.Zone, Look: eff.Look, Reveal: eff.Reveal,
 		HotkeyBroken: o.privCfg.Hotkey != "" && !o.privHotkeyOK, Status: o.priv.Status()}
 	for _, a := range o.privPrefs.Effective(o.privCfg).Apps {
 		m.Apps = append(m.Apps, PrivacyAppItem{Name: a.Name, On: o.privPrefs.AppOn(a.Name)})
@@ -258,6 +258,12 @@ func (o *Overlay) privCommand(cmd int, now time.Time) bool {
 	case cmd >= CmdPrivZoneAll && cmd <= CmdPrivZoneChat:
 		o.privPrefs.Zone = [...]string{"all", "list", "chat"}[cmd-CmdPrivZoneAll]
 		o.privApply(now)
+	case cmd >= CmdPrivLookAurora && cmd <= CmdPrivLookNoir:
+		o.privPrefs.Look = [...]string{"aurora", "mono", "noir"}[cmd-CmdPrivLookAurora]
+		o.privApply(now)
+	case cmd == CmdPrivStyleFrost: // the only style until 21b
+	case cmd == CmdPrivCalibrate:
+		o.lcalBegin(now)
 	case cmd >= CmdPrivRevealHover && cmd <= CmdPrivRevealHotkey:
 		o.privPrefs.Reveal = [...]string{"hover", "click", "hotkey"}[cmd-CmdPrivRevealHover]
 		o.privApply(now)

@@ -263,15 +263,16 @@ type Overlay struct {
 	SaveCharPos func(string)  // "" clears it
 	charPos     *CharPos      // nil = the corner of overlay.corner
 	posLoaded   bool
-	usePos      bool      // the monitor of charPos exists: the position counts
-	monName     string    // the device name of the monitor the window is on
-	below       bool      // the bubble is below the character
-	charIn      Rect      // the character's box in the window
-	gate        Gate      // one drag at a time: the grip or the character
-	mdrag       *CharDrag // the character is being dragged
-	posBefore   *CharPos  // the position before the drag (Esc goes back to it)
-	pressTaken  bool      // the press on the character answered a choice bubble: it is no click later
-	keyMove     *KeyMove  // the keyboard mode
+	usePos      bool       // the monitor of charPos exists: the position counts
+	monName     string     // the device name of the monitor the window is on
+	below       bool       // the bubble is below the character
+	charIn      Rect       // the character's box in the window
+	gate        Gate       // one drag at a time: the grip or the character
+	mdrag       *CharDrag  // the character is being dragged
+	posBefore   *CharPos   // the position before the drag (Esc goes back to it)
+	pressTaken  bool       // the press on the character answered a choice bubble: it is no click later
+	keyMove     *KeyMove   // the keyboard mode
+	lcal        *lcalState // "Atur daftar chat…" is on
 	// WaterFn waters Tunas (the agent); nil = no game.
 	WaterFn func()
 
@@ -509,6 +510,10 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			o.moveKeyDown(wp, now)
 			return 0
 		}
+		if o.lcal != nil {
+			o.lcalKeyDown(wp, now)
+			return 0
+		}
 		if o.cal != nil {
 			o.calKeyDown(wp, now)
 			return 0
@@ -603,7 +608,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		}
 		return 0
 	case wmMouseActivate:
-		if !o.p.KeysWanted() && o.cal == nil && o.keyMove == nil {
+		if !o.p.KeysWanted() && o.cal == nil && o.keyMove == nil && o.lcal == nil {
 			return maNoActivate // clicking Tunas must not steal focus
 		}
 	case wmTray:
@@ -842,7 +847,7 @@ func (o *Overlay) tick(now time.Time) {
 
 // sync applies the presenter state: show/hide, timer rate, and redraw.
 func (o *Overlay) sync(now time.Time) {
-	want := o.p.Visible() || o.cal != nil || o.jokeImg.Active() || o.idleCharacter() || o.keyMove != nil || o.mdrag != nil
+	want := o.p.Visible() || o.cal != nil || o.jokeImg.Active() || o.idleCharacter() || o.keyMove != nil || o.mdrag != nil || o.lcal != nil
 	if want != o.shown {
 		o.shown = want
 		o.visible.Store(o.shown)

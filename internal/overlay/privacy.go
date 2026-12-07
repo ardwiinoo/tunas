@@ -133,6 +133,22 @@ func (p *Privacy) Tracks(h uintptr) bool { _, ok := p.wins[h]; return ok }
 // Count is the number of windows that have a curtain.
 func (p *Privacy) Count() int { return len(p.wins) }
 
+// Targets are the windows that have a curtain and can be seen, in a steady order.
+func (p *Privacy) Targets() []WinInfo {
+	ts := make([]uintptr, 0, len(p.wins))
+	for t := range p.wins {
+		ts = append(ts, t)
+	}
+	sort.Slice(ts, func(i, j int) bool { return ts[i] < ts[j] })
+	var out []WinInfo
+	for _, t := range ts {
+		if w, ok := p.WS.Info(t); ok && Covered(w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
 // Paused reports the pause.
 func (p *Privacy) Paused() bool { return p.paused }
 
