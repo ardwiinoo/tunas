@@ -40,6 +40,17 @@ type PrivacyApp struct {
 // docs/DECISIONS.md), so it is 0.97 now.
 const DefaultStrength = 0.97
 
+// The looks of frost and the range of the list geometry (also used for what the owner sets
+// with "Atur daftar chat…").
+const (
+	LookAurora = "aurora"
+	LookMono   = "mono"
+	LookNoir   = "noir"
+
+	ListLeftMin, ListLeftMax   = 0, 600
+	ListWidthMin, ListWidthMax = 120, 1200
+)
+
 // DefaultPrivacy is the default: WhatsApp Desktop. WhatsApp is installed as a Store
 // package; its process is WhatsApp.Root.exe and its main window has the class of a WinUI
 // window (read on a real installation, see docs/DECISIONS.md).
@@ -113,7 +124,7 @@ func (p AgentPrivacy) validate() []error {
 		bad("strength must be 0.80..0.99")
 	}
 	switch p.Look {
-	case "aurora", "mono", "noir":
+	case LookAurora, LookMono, LookNoir:
 	default:
 		bad("look %q invalid (use aurora, mono or noir)", p.Look)
 	}
@@ -122,10 +133,10 @@ func (p AgentPrivacy) validate() []error {
 	default:
 		bad("zone %q invalid (use list, all or chat)", p.Zone)
 	}
-	if p.ListLeftPx < 0 || p.ListLeftPx > 600 {
+	if p.ListLeftPx < ListLeftMin || p.ListLeftPx > ListLeftMax {
 		bad("list_left_px must be 0..600")
 	}
-	if p.ListWidthPx < 120 || p.ListWidthPx > 1200 {
+	if p.ListWidthPx < ListWidthMin || p.ListWidthPx > ListWidthMax {
 		bad("list_width_px must be 120..1200")
 	}
 	if p.RowHeightPx < 30 || p.RowHeightPx > 300 {

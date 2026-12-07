@@ -23,6 +23,8 @@ type fakePainter struct {
 	last    map[uintptr]PxRect
 	opacity map[uintptr]float64
 	zs      []ZOrder
+	arts    []Art
+	moved   map[uintptr]PxRect // rects that something else moved the curtain to
 }
 
 func newPainter(ws *fakeWS) *fakePainter {
@@ -42,8 +44,9 @@ func (f *fakePainter) dropWin(id uintptr) {
 	}
 	f.ws.wins = out
 }
-func (f *fakePainter) Update(id uintptr, r PxRect, op float64, z ZOrder) {
+func (f *fakePainter) Update(id uintptr, r PxRect, op float64, z ZOrder, art Art) {
 	f.updates++
+	f.arts = append(f.arts, art)
 	f.last[id], f.opacity[id] = r, op
 	f.zs = append(f.zs, z)
 	if z.Skip && f.has(id) {
@@ -63,6 +66,12 @@ func (f *fakePainter) Update(id uintptr, r PxRect, op float64, z ZOrder) {
 	}
 	f.ws.wins = append(f.ws.wins, cw)
 }
+func (f *fakePainter) Rect(id uintptr) PxRect {
+	if r, ok := f.moved[id]; ok {
+		return r
+	}
+	return f.last[id]
+}
 func (f *fakePainter) has(id uintptr) bool {
 	for _, w := range f.ws.wins {
 		if w.H == id {
@@ -80,6 +89,7 @@ func newPrivacy(t *testing.T, ws *fakeWS, reveal string) (*Privacy, *fakePainter
 	p := NewPrivacy(ws, pt, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), 1)
 	base := config.DefaultPrivacy()
 	base.Reveal = reveal
+	base.Zone = "all" // the tests of the list zone and of the strip set their own
 	p.Configure(base, PrivacyPrefs{}, false, true, t0)
 	return p, pt, &logs
 }

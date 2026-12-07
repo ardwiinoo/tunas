@@ -77,7 +77,7 @@ func TestRealIdleIsSane(t *testing.T) {
 func TestRealCurtainWindow(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	p, err := newWinPainter(0.94)
+	p, err := newWinPainter()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,9 +89,9 @@ func TestRealCurtainWindow(t *testing.T) {
 	fg, _, _ := pGetForegroundWindow.Call()
 	r := PxRect{X: 40, Y: 40, W: 160, H: 90}
 	for _, op := range []float64{1, 0.5, 0} {
-		p.Update(id, r, op, ZOrder{After: InsertTop})
+		p.Update(id, r, op, ZOrder{After: InsertTop}, testArt)
 	}
-	p.Update(id, r, 1, ZOrder{Skip: true})
+	p.Update(id, r, 1, ZOrder{Skip: true}, testArt)
 	if p.failed != 0 {
 		t.Fatalf("UpdateLayeredWindow failed %d times", p.failed)
 	}
@@ -122,3 +122,5 @@ func TestRealCurtainWindow(t *testing.T) {
 	}
 	time.Sleep(50 * time.Millisecond)
 }
+
+var testArt = Art{Look: "aurora", Strength: 0.97, Scale: 1}

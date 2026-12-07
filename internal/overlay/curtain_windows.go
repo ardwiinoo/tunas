@@ -45,6 +45,9 @@ var (
 	pCloseHandle             = kernel32.NewProc("CloseHandle")
 	pQueryFullProcessImageNW = kernel32.NewProc("QueryFullProcessImageNameW")
 	pGetTickCount            = kernel32.NewProc("GetTickCount")
+	pGetWindowRectW          = user32.NewProc("GetWindowRect")
+	pIsZoomed                = user32.NewProc("IsZoomed")
+	pMonitorFromWindow       = user32.NewProc("MonitorFromWindow")
 )
 
 const (
@@ -140,6 +143,21 @@ func (s *winSys) read(h uintptr) (WinInfo, bool) {
 	var r rect32
 	if hr, _, _ := pDwmGetWindowAttribute.Call(h, dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&r)), unsafe.Sizeof(r)); hr == 0 {
 		w.Bounds = PxRect{int(r.Left), int(r.Top), int(r.Right - r.Left), int(r.Bottom - r.Top)}
+	} else if ok, _, _ := pGetWindowRectW.Call(h, uintptr(unsafe.Pointer(&r))); ok != 0 {
+		// DWM did not answer: the whole rectangle, a little larger than what is seen, and
+		// the whole of it is covered (a curtain too big is better than a gap)
+		w.Bounds = PxRect{int(r.Left), int(r.Top), int(r.Right - r.Left), int(r.Bottom - r.Top)}
+		w.Fallback = true
+	}
+	z, _, _ := pIsZoomed.Call(h)
+	w.Zoomed = z != 0
+	if mon, _, _ := pMonitorFromWindow.Call(h, 2); mon != 0 { // MONITOR_DEFAULTTONEAREST
+		mi := monitorInfoOf(mon)
+		m := mi.Monitor
+		if w.Zoomed {
+			m = mi.Work
+		}
+		w.Clip = PxRect{int(m.Left), int(m.Top), int(m.Right - m.Left), int(m.Bottom - m.Top)}
 	}
 	if dpi, _, _ := pGetDpiForWindow.Call(h); dpi > 0 {
 		w.DPIScale = float64(dpi) / 96
@@ -202,32 +220,44 @@ func (s *winSys) Idle() time.Duration {
 
 // ---- the curtain windows ----
 
+// surfKey is everything that makes the picture of a curtain: when it changes, it is drawn again.
+type surfKey struct {
+	w, h int
+	dark bool
+	art  Art // without the strip
+}
+
 type curtainSurf struct {
-	w, h       int
-	memDC      uintptr
-	dib        uintptr
-	bits       []byte
-	dark       bool
-	positioned bool
+	w, h     int
+	memDC    uintptr
+	dib      uintptr
+	bits     []byte
+	base     []byte // the curtain as drawn, without the strip (only kept once a strip is wanted)
+	haveB    bool
+	key      surfKey
+	drawn    bool
+	holeY0   int // the rows the strip touched last (to restore them)
+	holeY1   int
+	holeOpen bool
 }
 
 type winPainter struct {
-	inst     uintptr
-	surfs    map[uintptr]*curtainSurf
-	dark     bool
-	strength float64
-	failed   int // calls of UpdateLayeredWindow that did not work
+	inst   uintptr
+	surfs  map[uintptr]*curtainSurf
+	dark   bool
+	stamps map[float64]*Stamp
+	failed int // calls of UpdateLayeredWindow that did not work
 }
 
-func newWinPainter(strength float64) (*winPainter, error) {
+func newWinPainter() (*winPainter, error) {
 	inst, _, _ := pGetModuleHandleW.Call(0)
 	cls, _ := windows.UTF16PtrFromString(curtainClass)
 	wc := wndClassEx{WndProc: windows.NewCallback(curtainProc), Instance: inst, ClassName: cls}
 	wc.Size = uint32(unsafe.Sizeof(wc))
-	if r, _, err := pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))); r == 0 {
-		return nil, err
+	if r, _, err := pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))); r == 0 && err != windows.ERROR_CLASS_ALREADY_EXISTS {
+		return nil, err // (a second painter in the same process finds the class registered)
 	}
-	return &winPainter{inst: inst, surfs: map[uintptr]*curtainSurf{}, dark: darkTheme(), strength: strength}, nil
+	return &winPainter{inst: inst, surfs: map[uintptr]*curtainSurf{}, dark: darkTheme(), stamps: map[float64]*Stamp{}}, nil
 }
 
 // darkTheme reads whether Windows uses the dark theme for apps.
@@ -269,37 +299,86 @@ func (s *curtainSurf) free() {
 		pDeleteDC.Call(s.memDC) //nolint:errcheck
 		s.memDC = 0
 	}
-	s.bits, s.w, s.h = nil, 0, 0
+	s.bits, s.base, s.haveB, s.w, s.h, s.drawn = nil, nil, false, 0, 0, false
 }
 
-// ensure makes the bitmap of the size w x h and draws the curtain into it: once per size.
-func (p *winPainter) ensure(s *curtainSurf, w, h int) bool {
-	if s.dib != 0 && s.w == w && s.h == h && s.dark == p.dark {
+// stampFor is the label for a scale, made once.
+func (p *winPainter) stampFor(scale float64) *Stamp {
+	if st, ok := p.stamps[scale]; ok {
+		return st
+	}
+	var st *Stamp
+	if face, err := NewFace(14 * scale); err == nil {
+		st = MakeStamp(face, scale)
+	}
+	p.stamps[scale] = st
+	return st
+}
+
+// ensure makes the bitmap of the size w x h and draws the curtain into it: once per size and
+// look (a plain curtain is a flat colour: cheap enough to draw at every step of a resize).
+func (p *winPainter) ensure(s *curtainSurf, w, h int, art Art) bool {
+	art.Band = BandArt{}
+	key := surfKey{w, h, p.dark, art}
+	if s.dib != 0 && s.drawn && s.key == key {
 		return true
 	}
-	s.free()
-	screen, _, _ := pGetDC.Call(0)
-	defer pReleaseDC.Call(0, screen) //nolint:errcheck
-	s.memDC, _, _ = pCreateCompatibleDC.Call(screen)
-	bi := bitmapInfoHeader{Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
-	bi.Size = uint32(unsafe.Sizeof(bi))
-	var bits unsafe.Pointer
-	s.dib, _, _ = pCreateDIBSection.Call(s.memDC, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
-	if s.dib == 0 || bits == nil {
+	if s.dib == 0 || s.w != w || s.h != h {
 		s.free()
-		return false
+		screen, _, _ := pGetDC.Call(0)
+		defer pReleaseDC.Call(0, screen) //nolint:errcheck
+		s.memDC, _, _ = pCreateCompatibleDC.Call(screen)
+		bi := bitmapInfoHeader{Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
+		bi.Size = uint32(unsafe.Sizeof(bi))
+		var bits unsafe.Pointer
+		s.dib, _, _ = pCreateDIBSection.Call(s.memDC, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+		if s.dib == 0 || bits == nil {
+			s.free()
+			return false
+		}
+		pSelectObject.Call(s.memDC, s.dib) //nolint:errcheck
+		s.bits, s.w, s.h = unsafe.Slice((*byte)(bits), w*h*4), w, h
 	}
-	pSelectObject.Call(s.memDC, s.dib) //nolint:errcheck
-	s.bits, s.w, s.h, s.dark = unsafe.Slice((*byte)(bits), w*h*4), w, h, p.dark
-	RenderFrost(s.bits, w, h, p.dark, p.strength)
+	spec := FrostSpec{W: w, H: h, Scale: art.Scale, Dark: p.dark, Look: art.Look, Strength: art.Strength, Plain: art.Plain, Round: art.Round}
+	if !art.Plain {
+		spec.Stamp = p.stampFor(art.Scale)
+	}
+	RenderCurtain(s.bits, spec)
+	s.key, s.drawn, s.haveB, s.holeOpen = key, true, false, false
 	return true
 }
 
-func (p *winPainter) Update(id uintptr, r PxRect, opacity float64, z ZOrder) {
-	s, ok := p.surfs[id]
-	if !ok || r.Empty() || !p.ensure(s, r.W, r.H) {
+// applyBand opens or closes the strip in the bitmap (the rows it touches only).
+func (s *curtainSurf) applyBand(b BandArt) {
+	if b.Depth <= 0 || b.Bottom <= b.Top {
+		if s.holeOpen { // put the curtain back
+			ApplyHole(s.bits, s.base, s.w, s.h, s.holeY0, s.holeY1, 0, 0, 0, 0)
+			s.holeOpen = false
+		}
 		return
 	}
+	if !s.haveB { // the bitmap is as drawn: that is the one to cut from
+		if len(s.base) != len(s.bits) {
+			s.base = make([]byte, len(s.bits))
+		}
+		copy(s.base, s.bits)
+		s.haveB = true
+	}
+	y0, y1 := HoleRows(b.Top, b.Bottom, b.Feather, s.h)
+	if s.holeOpen {
+		y0, y1 = min(y0, s.holeY0), max(y1, s.holeY1)
+	}
+	ApplyHole(s.bits, s.base, s.w, s.h, y0, y1, b.Top, b.Bottom, b.Feather, b.Depth)
+	HoleY0, HoleY1 := HoleRows(b.Top, b.Bottom, b.Feather, s.h)
+	s.holeY0, s.holeY1, s.holeOpen = HoleY0, HoleY1, true
+}
+
+func (p *winPainter) Update(id uintptr, r PxRect, opacity float64, z ZOrder, art Art) {
+	s, ok := p.surfs[id]
+	if !ok || r.Empty() || !p.ensure(s, r.W, r.H, art) {
+		return
+	}
+	s.applyBand(art.Band)
 	flags := uintptr(swpNoActivate | swpShowWindow)
 	if z.Skip {
 		flags |= swpNoZOrder
@@ -313,6 +392,15 @@ func (p *winPainter) Update(id uintptr, r PxRect, opacity float64, z ZOrder) {
 		s.memDC, uintptr(unsafe.Pointer(&src)), 0, uintptr(unsafe.Pointer(&blend)), ulwAlpha); r == 0 {
 		p.failed++
 	}
+}
+
+// Rect is where the curtain window is now.
+func (p *winPainter) Rect(id uintptr) PxRect {
+	var r rect32
+	if ok, _, _ := pGetWindowRectW.Call(id, uintptr(unsafe.Pointer(&r))); ok == 0 {
+		return PxRect{}
+	}
+	return PxRect{int(r.Left), int(r.Top), int(r.Right - r.Left), int(r.Bottom - r.Top)}
 }
 
 func (p *winPainter) Hide(id uintptr) { pShowWindow.Call(id, swHide) } //nolint:errcheck

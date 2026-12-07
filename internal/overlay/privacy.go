@@ -26,9 +26,10 @@ type Privacy struct {
 	apps       []config.PrivacyApp
 	opts       CurtainOpts
 
-	wins     map[uintptr]*curtainWin // by target window
-	byCurt   map[uintptr]*curtainWin // by curtain window
-	lastScan time.Time
+	wins      map[uintptr]*curtainWin // by target window
+	byCurt    map[uintptr]*curtainWin // by curtain window
+	lastScan  time.Time
+	lastCover time.Time
 }
 
 // Painter draws the curtain windows (the Windows one is in curtain_windows.go).
@@ -36,10 +37,28 @@ type Painter interface {
 	// Create makes a curtain window (hidden) and returns its handle.
 	Create() uintptr
 	Destroy(id uintptr)
-	// Update puts the curtain at r (device px), draws it (again when the size changed)
-	// at the opacity 0..1, sets its place in the Z order unless z.Skip, and shows it.
-	Update(id uintptr, r PxRect, opacity float64, z ZOrder)
+	// Update puts the curtain at r (device px), draws it (again when the size or the art
+	// changed) at the opacity 0..1, sets its place in the Z order unless z.Skip, and shows it.
+	Update(id uintptr, r PxRect, opacity float64, z ZOrder, art Art)
 	Hide(id uintptr)
+	// Rect is where the curtain window really is now (not where it was asked to be).
+	Rect(id uintptr) PxRect
+}
+
+// Art is how the curtain looks. It can be compared: the painter draws again when it changes.
+type Art struct {
+	Look     string
+	Strength float64
+	Scale    float64 // device px per logical px
+	Plain    bool    // one flat colour, drawn fast, while the window is being resized
+	Round    [4]bool // corners to round: top left, top right, bottom left, bottom right
+	Band     BandArt
+}
+
+// BandArt is the strip that is open in the curtain (rows of the curtain, top inclusive).
+type BandArt struct {
+	Top, Bottom, Feather int
+	Depth                float64 // 0 = closed, 1 = fully open
 }
 
 // ZOrder is where to put a curtain: after the window After (see InsertAfter), or leave it.
@@ -54,9 +73,17 @@ type curtainWin struct {
 	app    config.PrivacyApp
 	m      *Curtain
 	shown  bool
-	zone   PxRect
-	lastZ  PxRect // what was drawn last
+	zone   PxRect // where the window says the curtain belongs
+	lastR  PxRect // what was drawn last
 	lastOp float64
+	lastA  Art
+	lastAt time.Time // when it was drawn
+
+	moving    bool      // between MOVESIZESTART and MOVESIZEEND
+	changedAt time.Time // when the zone last changed
+	fast      bool      // wants to be called at the screen rate
+	force     bool      // draw again whatever was drawn
+	band      Band
 }
 
 // Event is what the desktop reported about a window.
@@ -68,6 +95,8 @@ const (
 	EvGone                    // a window was hidden or destroyed
 	EvChange                  // moved, resized, minimized, restored
 	EvForeground              // another window came to the front: the Z order changed
+	EvMoveStart               // the user began to drag or resize the window
+	EvMoveEnd                 // the user let go
 )
 
 // NewPrivacy makes the curtains; call Configure before use.
@@ -180,6 +209,12 @@ func (p *Privacy) Event(ev Event, h uintptr, now time.Time) {
 		if c, ok := p.wins[h]; ok {
 			p.layout(c, now)
 		}
+	case EvMoveStart, EvMoveEnd:
+		if c, ok := p.wins[h]; ok {
+			c.moving = ev == EvMoveStart
+			c.changedAt = now // the full picture comes 150 ms after the last change
+			p.layout(c, now)
+		}
 	case EvForeground:
 		p.layoutAll(now) // the Z order changed: every curtain must stay directly above its window
 	}
@@ -197,8 +232,60 @@ func (p *Privacy) layoutAll(now time.Time) {
 	}
 }
 
+// What follows a window that is being moved or resized (PRD Fase 21, "gagal tertutup"): a
+// plain curtain drawn at the screen rate, a little wider than the zone, then the full frost
+// once the size has not changed for settleFor. A gap would show the chat; a curtain a few px
+// too big does no harm.
+const (
+	settleFor  = 150 * time.Millisecond
+	widenBy    = 12                     // px, at most
+	frameEvery = 16 * time.Millisecond  // 60 drawings a second at most
+	coverEvery = 500 * time.Millisecond // how often the curtain is compared with its window
+	driftMax   = 2                      // px: more than this is corrected
+	moveStuck  = 3 * time.Second        // a MOVESIZEEND that never came: stop waiting for it
+)
+
+func geoOf(eff config.AgentPrivacy) ListGeo { return ListGeo{eff.ListLeftPx, eff.ListWidthPx} }
+
+// inMotion says that the window is being moved or resized, or was a moment ago.
+func (c *curtainWin) inMotion(now time.Time) bool {
+	if c.moving && now.Sub(c.changedAt) > moveStuck {
+		c.moving = false
+	}
+	return c.moving || (!c.changedAt.IsZero() && now.Sub(c.changedAt) < settleFor)
+}
+
+// bandMode says that the strip opens in the list instead of the whole curtain lifting.
+func bandMode(eff config.AgentPrivacy) bool { return eff.Reveal == "hover" && eff.Zone == "list" }
+
+// corners says which corners of the curtain are the rounded corners of the window: only
+// where the zone reaches a corner of the window, and not when it is maximized or sits
+// against the edge of the monitor (snapped), where Windows draws square corners.
+func corners(w WinInfo, zone PxRect) (r [4]bool) {
+	b := w.Bounds
+	if w.Zoomed || w.Fallback || zone.Empty() {
+		return r
+	}
+	m := w.Clip
+	atEdge := func(x, y int) bool { // the window corner touches the border of the monitor
+		return !m.Empty() && (x <= m.X || x >= m.X+m.W || y <= m.Y || y >= m.Y+m.H)
+	}
+	for i, pt := range [4][2]int{{b.X, b.Y}, {b.X + b.W, b.Y}, {b.X, b.Y + b.H}, {b.X + b.W, b.Y + b.H}} {
+		zx, zy := zone.X, zone.Y
+		if i%2 == 1 {
+			zx += zone.W
+		}
+		if i >= 2 {
+			zy += zone.H
+		}
+		r[i] = zx == pt[0] && zy == pt[1] && !atEdge(pt[0], pt[1])
+	}
+	return r
+}
+
 // layout puts one curtain where its window is: hidden when the window cannot be seen.
 func (p *Privacy) layout(c *curtainWin, now time.Time) {
+	c.fast = false
 	w, ok := p.WS.Info(c.target)
 	if !ok || !Covered(w) {
 		if c.shown {
@@ -206,24 +293,75 @@ func (p *Privacy) layout(c *curtainWin, now time.Time) {
 			c.shown = false
 		}
 		c.m.Close(now) // when the window comes back it is covered again
+		c.band.Reset()
 		return
 	}
 	eff := p.Settings()
-	c.zone = ZoneRect(w.Bounds, eff.Zone, eff.ListWidthFrac, w.DPIScale)
-	op := c.m.Opacity(now)
-	if op <= 0 && !c.m.Fading(now) {
+	zone := ZoneRect(w, eff.Zone, geoOf(eff))
+	if zone != c.zone {
+		if !c.zone.Empty() { // the first time is no change
+			c.changedAt = now
+		}
+		c.zone = zone
+	}
+	motion := c.inMotion(now)
+	if zone.Empty() {
+		if c.shown {
+			p.P.Hide(c.id)
+			c.shown = false
+		}
+		return
+	}
+	op, depth := c.m.Opacity(now), 0.0
+	if bandMode(eff) { // the curtain stays; a strip opens in it
+		op, depth = 1, 1-op
+	}
+	if depth <= 0 && !c.m.Fading(now) && !bandMode(eff) && op <= 0 {
 		if c.shown { // lifted: out of the way, so that clicks reach the window
 			p.P.Hide(c.id)
 			c.shown = false
 		}
 		return
 	}
+	art := Art{Look: eff.Look, Strength: eff.Strength, Scale: max(w.DPIScale, 1), Plain: motion}
+	r := zone
+	if motion { // plain and a little wide: the window may have moved again before the next drawing
+		r = inflate(zone, widenBy, w.Clip)
+		c.fast = true
+	} else {
+		art.Round = corners(w, zone)
+		if depth > 0 || c.band.has {
+			p.layoutBand(c, &art, zone, depth, eff, now, w.DPIScale)
+		}
+	}
 	after, noop := InsertAfter(p.WS, c.target, c.id)
-	if c.shown && noop && c.zone == c.lastZ && op == c.lastOp {
+	if c.shown && noop && r == c.lastR && art == c.lastA && op == c.lastOp && !c.force {
 		return // nothing changed: the screen is not touched
 	}
-	p.P.Update(c.id, c.zone, op, ZOrder{After: after, Skip: noop})
-	c.shown, c.lastZ, c.lastOp = true, c.zone, op
+	if motion && c.shown && now.Sub(c.lastAt) < frameEvery && !c.force {
+		return // at most 60 drawings a second; the next call is 16 ms away
+	}
+	p.P.Update(c.id, r, op, ZOrder{After: after, Skip: noop}, art)
+	c.shown, c.lastR, c.lastOp, c.lastA, c.lastAt, c.force = true, r, op, art, now, false
+}
+
+// layoutBand puts the strip into art: where the cursor is in the list, slid to with damping.
+func (p *Privacy) layoutBand(c *curtainWin, art *Art, zone PxRect, depth float64, eff config.AgentPrivacy, now time.Time, scale float64) {
+	if scale <= 0 {
+		scale = 1
+	}
+	if depth <= 0 && !c.m.Fading(now) { // closed again: the next opening starts at the cursor
+		c.band.Reset()
+		return
+	}
+	_, cy := p.WS.Cursor()
+	c.band.Aim(float64(cy))
+	if c.band.Step(now, p.animations) || !c.band.Arrived() {
+		c.fast = c.fast || !c.band.Arrived()
+	}
+	rowH := int(float64(eff.RowHeightPx)*scale + 0.5)
+	top, bottom := c.band.Rows(zone.Y, zone.H, rowH)
+	art.Band = BandArt{Top: top, Bottom: bottom, Feather: int(10*scale + 0.5), Depth: depth}
 }
 
 // Tick moves the machines on: the cursor, the idle time. It also scans now and then.
@@ -234,6 +372,9 @@ func (p *Privacy) Tick(now time.Time) time.Duration {
 	}
 	if now.Sub(p.lastScan) >= scanEvery {
 		p.Scan(now)
+	}
+	if now.Sub(p.lastCover) >= coverEvery {
+		p.coverCheck(now)
 	}
 	cx, cy := p.WS.Cursor()
 	idle := p.WS.Idle()
@@ -247,13 +388,48 @@ func (p *Privacy) Tick(now time.Time) time.Duration {
 		inside := c.zone.Contains(cx, cy) && (at == c.target || at == c.id)
 		c.m.Update(now, inside, idle)
 		p.layout(c, now)
-		if c.m.Fading(now) || !c.m.IsOpen() {
+		switch {
+		case c.fast:
+			next = min(next, frameEvery)
+		case c.m.Fading(now) || !c.m.IsOpen() || bandMode(p.Settings()):
 			next = min(next, pollEvery)
-		} else {
+		default:
 			next = min(next, openEvery)
 		}
 	}
 	return next
+}
+
+// coverCheck compares each curtain with its window every 500 ms, whatever the events said:
+// an event that never came, or a curtain that was moved by something else, would leave a
+// gap. A difference of more than 2 px is put right and logged (the size, never a title).
+func (p *Privacy) coverCheck(now time.Time) {
+	p.lastCover = now
+	eff := p.Settings()
+	for _, c := range p.wins {
+		w, ok := p.WS.Info(c.target)
+		if !ok || !Covered(w) || !c.shown || c.inMotion(now) {
+			continue
+		}
+		want := ZoneRect(w, eff.Zone, geoOf(eff))
+		got := p.P.Rect(c.id)
+		d := max(abs(got.X-want.X), abs(got.Y-want.Y), abs(got.W-want.W), abs(got.H-want.H))
+		if d <= driftMax {
+			continue
+		}
+		if p.Log != nil {
+			p.Log.Warn("curtain drift corrected", "app", c.app.Name, "dx", got.X-want.X, "dy", got.Y-want.Y, "dw", got.W-want.W, "dh", got.H-want.H)
+		}
+		c.force = true
+		p.layout(c, now)
+	}
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // Polling rates: 20 a second while a covered window is closed (the cursor is watched), less

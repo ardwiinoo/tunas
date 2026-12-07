@@ -65,7 +65,7 @@ func newFollow(t *testing.T, zone string) *follow {
 	t.Cleanup(func() { pDestroyWindow.Call(h) }) //nolint:errcheck
 	ws := newWinSys()
 	ws.self = 0 // the target is a window of this very process: let its name be read
-	painter, err := newWinPainter(0.94)
+	painter, err := newWinPainter()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func (f *follow) gap() int {
 	if !ok || !Covered(w) {
 		return 0
 	}
-	want := ZoneRect(w.Bounds, f.zone, 0.33, w.DPIScale)
+	want := ZoneRect(w, f.zone, ListGeo{Left: 68, Width: 380})
 	var cid uintptr
 	for _, c := range f.host.priv.wins {
 		cid = c.id

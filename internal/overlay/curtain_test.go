@@ -127,35 +127,82 @@ func TestCovered(t *testing.T) {
 
 // ---- the zones ----
 
+func zw(b PxRect, scale float64) WinInfo { return WinInfo{Bounds: b, DPIScale: scale} }
+
+var geo = ListGeo{Left: 68, Width: 380}
+
 func TestZoneRect(t *testing.T) {
 	for _, scale := range []float64{1, 1.25, 1.5, 2} {
-		for _, b := range []PxRect{{100, 100, 1200, 800}, {-1920, 40, 1920, 1032}, {0, 0, 300, 200}, {5, 5, 100, 100}, {0, 0, 100, 20}} {
+		for _, b := range []PxRect{{100, 100, 1200, 800}, {-1920, 40, 1920, 1032}, {0, 0, 300, 200}, {5, 5, 100, 100}, {0, 0, 100, 20}, {0, 0, 400, 600}} {
 			title := int(titleLogical*scale + 0.5)
+			w := zw(b, scale)
 			for _, zone := range []string{"all", "list", "chat"} {
-				for _, frac := range []float64{0.15, 0.33, 0.6} {
-					r := ZoneRect(b, zone, frac, scale)
-					if r.X < b.X || r.Y < b.Y || r.X+r.W > b.X+b.W || r.Y+r.H > b.Y+b.H || r.W < 0 || r.H < 0 {
-						t.Fatalf("%v %s %v scale %v: %+v leaves %+v", b, zone, frac, scale, r, b)
-					}
-					if b.H > title && r.Y != b.Y+min(title, b.H) {
-						t.Fatalf("the title bar is covered: %+v of %+v", r, b)
-					}
+				r := ZoneRect(w, zone, geo)
+				if r.X < b.X || r.Y < b.Y || r.X+r.W > b.X+b.W || r.Y+r.H > b.Y+b.H || r.W < 0 || r.H < 0 {
+					t.Fatalf("%v %s scale %v: %+v leaves %+v", b, zone, scale, r, b)
+				}
+				if b.H > title && r.Y != b.Y+min(title, b.H) {
+					t.Fatalf("the title bar is covered: %+v of %+v", r, b)
 				}
 			}
-			all := ZoneRect(b, "all", 0.33, scale)
-			list := ZoneRect(b, "list", 0.33, scale)
-			chat := ZoneRect(b, "chat", 0.33, scale)
-			if list.W+chat.W != all.W || list.X != all.X || chat.X != list.X+list.W || list.Y != all.Y || chat.H != all.H {
-				t.Fatalf("list and chat do not make the whole: %+v %+v %+v", list, chat, all)
+			all, list, chat := ZoneRect(w, "all", geo), ZoneRect(w, "list", geo), ZoneRect(w, "chat", geo)
+			if list.Y != all.Y || chat.H != all.H || list.X < all.X || list.X+list.W > all.X+all.W {
+				t.Fatalf("zones disagree: %+v %+v %+v", list, chat, all)
 			}
 		}
 	}
-	r := ZoneRect(PxRect{0, 0, 1000, 800}, "list", 0.33, 1)
-	if r.W != 330 || r.Y != titleLogical || r.H != 800-titleLogical {
-		t.Fatalf("list: %+v", r)
+}
+
+// The list is at an absolute place: 68 px from the left, 380 wide, times the scale of the
+// window, however wide the window is.
+func TestListZoneIsAbsolute(t *testing.T) {
+	for _, scale := range []float64{1, 1.25, 1.5, 2} {
+		for _, width := range []int{900, 1400, 2400} {
+			b := PxRect{50, 20, width, 900}
+			r := ZoneRect(zw(b, scale), "list", geo)
+			wantL, wantW := int(68*scale+0.5), int(380*scale+0.5)
+			if r.X != b.X+wantL || r.W != wantW {
+				t.Fatalf("scale %v width %d: list at %d width %d, want %d and %d", scale, width, r.X-b.X, r.W, wantL, wantW)
+			}
+			chat := ZoneRect(zw(b, scale), "chat", geo)
+			if chat.X != r.X+r.W || chat.X+chat.W != b.X+b.W {
+				t.Fatalf("chat does not follow the list: %+v after %+v", chat, r)
+			}
+		}
 	}
-	if ZoneRect(PxRect{0, 0, 1000, 800}, "all", 0.33, 0).Y != titleLogical {
-		t.Fatal("scale 0 counts as 1")
+}
+
+func TestListZoneInANarrowWindow(t *testing.T) {
+	// a window narrower than the end of the list: the list reaches the edge of the window
+	r := ZoneRect(zw(PxRect{0, 0, 300, 800}, 1), "list", geo)
+	if r.X != 68 || r.X+r.W != 300 {
+		t.Fatalf("%+v", r)
+	}
+	// narrower than the rail: nothing of a list is there, so the whole window is covered
+	r = ZoneRect(zw(PxRect{0, 0, 60, 800}, 1), "list", geo)
+	if r.X != 0 || r.W != 60 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestZoneIsCutToTheMonitor(t *testing.T) {
+	// a maximized window reaches over the border of the monitor: the curtain does not
+	w := WinInfo{Bounds: PxRect{-8, -8, 1936, 1048}, DPIScale: 1, Zoomed: true, Clip: PxRect{0, 0, 1920, 1032}}
+	r := ZoneRect(w, "all", geo)
+	if r.X != 0 || r.X+r.W != 1920 || r.Y+r.H != 1032 {
+		t.Fatalf("%+v", r)
+	}
+	if r := ZoneRect(WinInfo{Bounds: PxRect{3000, 0, 500, 500}, DPIScale: 1, Clip: PxRect{0, 0, 1920, 1080}}, "all", geo); !r.Empty() {
+		t.Fatalf("a window off the monitor: %+v", r)
+	}
+}
+
+func TestZoneOfAWindowDwmDidNotMeasure(t *testing.T) {
+	w := WinInfo{Bounds: PxRect{100, 100, 1200, 800}, DPIScale: 1.5, Fallback: true}
+	for _, zone := range []string{"all", "list", "chat"} {
+		if r := ZoneRect(w, zone, geo); r != w.Bounds {
+			t.Fatalf("%s: the whole rectangle is covered, title bar included: %+v", zone, r)
+		}
 	}
 }
 
@@ -444,17 +491,17 @@ func TestCloseAndInputRulesWithRandomWalk(t *testing.T) {
 func TestPrefsEffective(t *testing.T) {
 	base := config.DefaultPrivacy()
 	var p PrivacyPrefs
-	if e := p.Effective(base); e.Zone != "all" || e.Reveal != "hover" || !e.Enabled || len(e.Apps) != 1 {
+	if e := p.Effective(base); e.Zone != "list" || e.Reveal != "hover" || !e.Enabled || len(e.Apps) != 1 {
 		t.Fatalf("no choices: %+v", e)
 	}
 	off := false
-	p = PrivacyPrefs{Enabled: &off, Zone: "list", Reveal: "click"}
+	p = PrivacyPrefs{Enabled: &off, Zone: "chat", Reveal: "click"}
 	e := p.Effective(base)
-	if e.Enabled || e.Zone != "list" || e.Reveal != "click" {
+	if e.Enabled || e.Zone != "chat" || e.Reveal != "click" {
 		t.Fatalf("%+v", e)
 	}
 	p = PrivacyPrefs{Zone: "diagonal", Reveal: "never"}
-	if e := p.Effective(base); e.Zone != "all" || e.Reveal != "hover" {
+	if e := p.Effective(base); e.Zone != "list" || e.Reveal != "hover" {
 		t.Fatalf("a bad stored value must not win: %+v", e)
 	}
 }
@@ -488,5 +535,20 @@ func TestPrefsApps(t *testing.T) {
 	p.Extra = append(p.Extra, config.PrivacyApp{Name: "Empty"})
 	if len(p.ActiveApps(base)) != 2 {
 		t.Fatal("an invalid stored entry counted")
+	}
+}
+
+func TestPrefsLookAndListGeometry(t *testing.T) {
+	base := config.DefaultPrivacy()
+	e := PrivacyPrefs{Look: "noir", ListLeft: 80, ListWidth: 420}.Effective(base)
+	if e.Look != "noir" || e.ListLeftPx != 80 || e.ListWidthPx != 420 {
+		t.Fatalf("%+v", e)
+	}
+	// a look that does not exist, a list out of range, or one side only: the file's apply
+	for _, p := range []PrivacyPrefs{{Look: "neon"}, {ListLeft: 900, ListWidth: 420}, {ListLeft: 80, ListWidth: 5000}, {ListLeft: 80}} {
+		e := p.Effective(base)
+		if e.Look != "aurora" || e.ListLeftPx != 68 || e.ListWidthPx != 380 {
+			t.Fatalf("%+v gave %+v", p, e)
+		}
 	}
 }

@@ -88,7 +88,15 @@ func (h *privHost) event(event uint32, w uintptr, idObject int32) {
 		if idObject == objidWindow {
 			h.priv.Event(EvGone, w, now)
 		}
-	case eventObjectLocation, eventSystemMoveSizeBeg, eventSystemMoveSizeEnd, eventSystemMinimizeBeg, eventSystemMinimizeEnd:
+	case eventSystemMoveSizeBeg, eventSystemMoveSizeEnd:
+		ev := EvMoveStart
+		if event == eventSystemMoveSizeEnd {
+			ev = EvMoveEnd
+		}
+		if h.priv.Tracks(w) {
+			h.priv.Event(ev, w, now)
+		}
+	case eventObjectLocation, eventSystemMinimizeBeg, eventSystemMinimizeEnd:
 		if event == eventObjectLocation && idObject != objidWindow {
 			return // a caret or the mouse cursor moved
 		}
@@ -96,11 +104,11 @@ func (h *privHost) event(event uint32, w uintptr, idObject int32) {
 			return
 		}
 		if now.Sub(h.lastMove) < privEventMinGap {
-			h.dirty = true
-			return
+			h.dirty = true // the timer lays it out in 16 ms: schedule below makes sure it is set
+		} else {
+			h.lastMove = now
+			h.priv.Event(EvChange, w, now)
 		}
-		h.lastMove = now
-		h.priv.Event(EvChange, w, now)
 	}
 	h.schedule(now)
 }
@@ -117,7 +125,7 @@ func (o *Overlay) ConfigurePrivacy(cfg config.AgentPrivacy) { o.privCfg = cfg }
 // listed app is open: the hooks wake it only for the events that concern such a window, and
 // the slow scan (3 s) is a backup for a missed event.
 func (o *Overlay) privStart() {
-	painter, err := newWinPainter(o.privCfg.Strength)
+	painter, err := newWinPainter()
 	if err != nil {
 		o.log.Warn("privacy curtain unavailable", "err", err.Error())
 		return
