@@ -19,6 +19,7 @@ import (
 	"github.com/ardwiinoo/tunas/internal/agent"
 	"github.com/ardwiinoo/tunas/internal/config"
 	"github.com/ardwiinoo/tunas/internal/forms"
+	"github.com/ardwiinoo/tunas/internal/music"
 )
 
 // The overlay is a Win32 layered window (WS_EX_LAYERED + UpdateLayeredWindow)
@@ -235,16 +236,19 @@ type Overlay struct {
 	visibleMs uintptr // timer period while visible
 
 	// tray and worklog
-	tray       TrayOptions
-	charHidden bool // tray "Sembunyikan karakter": no unasked bubbles
-	wlCh       chan agent.WorklogEvent
-	wlResCh    chan worklogResult
-	wlQueue    atomic.Int32
-	petOn      atomic.Bool  // the watering game is on (set by the agent)
-	petStage   atomic.Int32 // its growth stage 1..6
-	waterCh    chan struct{}
-	imgCh      chan jokeImgMsg // pictures of a joke waiting for the UI thread (Fase 14b)
-	jokeImg    JokeImage       // the picture that is up (UI thread only)
+	tray         TrayOptions
+	charHidden   bool // tray "Sembunyikan karakter": no unasked bubbles
+	wlCh         chan agent.WorklogEvent
+	wlResCh      chan worklogResult
+	wlQueue      atomic.Int32
+	petOn        atomic.Bool  // the watering game is on (set by the agent)
+	petStage     atomic.Int32 // its growth stage 1..6
+	waterCh      chan struct{}
+	imgCh        chan jokeImgMsg // pictures of a joke waiting for the UI thread (Fase 14b)
+	jokeImg      JokeImage       // the picture that is up (UI thread only); the now-playing card is one too
+	nowCh        chan nowMsg     // now-playing cards waiting for the UI thread (Fase 22d)
+	nowPendSince time.Time
+	nowPend      *nowMsg // a forced card (/np) waiting for the bubble in front of it to end
 
 	// Fase 15: the bubble size and the window around the character (UI thread only)
 	anchor        Anchor     // where the character sits (the one place that knows the corner)
@@ -343,7 +347,7 @@ func New(cfg config.AgentOverlay, chat ChatAPI, log *slog.Logger) (*Overlay, err
 	return &Overlay{
 		cfg: cfg, log: log, chat: chat, renderer: Procedural{},
 		formCh: make(chan forms.Output, 8), replyCh: make(chan chatResult, 1),
-		wlCh: make(chan agent.WorklogEvent, 4), wlResCh: make(chan worklogResult, 1), calCh: make(chan calResult, 4), tegurCh: make(chan string, 2), choiceCh: make(chan ChoiceAsk, 4), chatCh: make(chan string, 2), sayCh: make(chan sayMsg, 2), waterCh: make(chan struct{}, 2), imgCh: make(chan jokeImgMsg, 1),
+		wlCh: make(chan agent.WorklogEvent, 4), wlResCh: make(chan worklogResult, 1), calCh: make(chan calResult, 4), tegurCh: make(chan string, 2), choiceCh: make(chan ChoiceAsk, 4), chatCh: make(chan string, 2), sayCh: make(chan sayMsg, 2), waterCh: make(chan struct{}, 2), imgCh: make(chan jokeImgMsg, 1), nowCh: make(chan nowMsg, 1),
 		measure: Measurer(mf), scale: 1, visibleMs: visibleTick,
 	}, nil
 }
@@ -735,8 +739,16 @@ func (o *Overlay) onChar(u uint16, now time.Time) {
 func (o *Overlay) ask(ctx context.Context, cancel context.CancelFunc, req int, text string, f forms.Form, history []agent.ChatTurn) {
 	defer cancel()
 	start := time.Now()
-	if cmd, args, ok := SlashCommand(text); ok && cmd == "musik" && o.Music != nil {
-		res := chatResult{req: req, reply: o.Music.Slash(ctx, args)} // never goes to the LLM: a search text is not sent anywhere but Spotify
+	if cmd, args, ok := SlashCommand(text); ok && music.IsSlash(cmd) {
+		reply := "Musik belum diatur: isi spotify.client_id di config agen (lihat DEPLOY)."
+		if o.Music != nil {
+			o.log.Info("music command", "cmd", cmd) // the name only: never the arguments
+			reply = o.Music.Slash(ctx, cmd, args)   // never goes to the LLM: a search text is not sent anywhere but Spotify
+			if cmd == "np" || cmd == "nowplaying" {
+				o.Music.Do(CmdMusicNow) // the card follows the text, when the bubble in front of it has ended
+			}
+		}
+		res := chatResult{req: req, reply: reply}
 		select {
 		case o.replyCh <- res:
 		case <-o.ctx.Done():
@@ -844,6 +856,7 @@ func (o *Overlay) tick(now time.Time) {
 	o.drainChat(now)
 	o.drainSay(now)
 	o.drainJoke(now)
+	o.drainNow(now)
 	o.tickJokeImage(now)
 	o.tickDrag(now)
 	o.tickMove(now)
@@ -882,8 +895,12 @@ func (o *Overlay) sync(now time.Time) {
 		return
 	}
 	if o.shown {
-		if o.jokeImg.Active() { // a picture does not move: draw it again only now and then
-			if now.Sub(o.lastIdleDraw) < stillFrameInterval {
+		if o.jokeImg.Active() { // a picture does not move: draw it again only now and then (a moving line: up to 20 a second)
+			every := stillFrameInterval
+			if c := o.jokeImg.Card(); c != nil && c.Moving != nil && c.Moving(now) {
+				every = c.Frame
+			}
+			if now.Sub(o.lastIdleDraw) < every {
 				return
 			}
 			o.lastIdleDraw = now
@@ -1064,6 +1081,9 @@ func (o *Overlay) render(now time.Time) {
 		if c := o.jokeImg.Card(); c.Scale != o.scale { // the screen changed under it: drop it
 			o.jokeImg.Close()
 		} else {
+			if c.Update != nil { // the now-playing card moves its line
+				c.Update(now)
+			}
 			DrawImageCard(o.canvas, c, o.scale)
 			o.present()
 			return

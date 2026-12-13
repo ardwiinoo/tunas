@@ -80,6 +80,9 @@ func (*Overlay) Cheer(string, time.Duration) {}
 // Say does nothing.
 func (*Overlay) Say(string, time.Duration) {}
 
+// ShowNowPlaying does nothing.
+func (*Overlay) ShowNowPlaying(string, string, []byte, int, bool) {}
+
 // ShowImage does nothing.
 func (*Overlay) ShowImage([]byte, time.Duration) {}
 

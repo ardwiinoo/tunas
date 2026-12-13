@@ -241,7 +241,7 @@ func (o *Overlay) trayCommand(cmd int, info MenuInfo) {
 	}
 	if cmd >= CmdMusicConnect && cmd <= CmdMusicClose && o.Music != nil {
 		if cmd == CmdMusicSearch {
-			o.OpenChat("/musik ")
+			o.OpenChat("/search ")
 			return
 		}
 		o.Music.Do(cmd)

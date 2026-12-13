@@ -364,7 +364,7 @@ func TestParseCommand(t *testing.T) {
 		in   string
 		want Cmd
 	}{
-		{"", Cmd{Kind: KNow}},
+		{"", Cmd{Kind: KPanel}},
 		{"kopi senja", Cmd{Kind: KSearch, Text: "kopi senja"}},
 		{"3", Cmd{Kind: KPlay, N: 3}},
 		{"putar 2", Cmd{Kind: KPlay, N: 2}},
@@ -551,7 +551,7 @@ func TestNowPlayingBubbleHoldsTheTitleOnlyInMemory(t *testing.T) {
 	s, logs, _, _ := newSvc(t)
 	s.state = Siap
 	post(s, "state", map[string]any{"paused": false, "has_track": true, "position": 83000, "duration": 225000, "title": "Lagu Rahasia", "artist": "Penyanyi"})
-	out := s.Command(context.Background(), "")
+	out := s.Slash(context.Background(), "np", "")
 	if !strings.Contains(out, "Lagu Rahasia · Penyanyi") || !strings.Contains(out, "1:23/3:45") {
 		t.Fatalf("%q", out)
 	}
@@ -559,7 +559,7 @@ func TestNowPlayingBubbleHoldsTheTitleOnlyInMemory(t *testing.T) {
 		t.Fatal("the title is in the log")
 	}
 	post(s, "state", map[string]any{"paused": true, "has_track": true, "position": 90000, "duration": 225000, "title": "Lagu Rahasia", "artist": "Penyanyi"})
-	if !strings.HasSuffix(s.Command(context.Background(), ""), "(jeda)") {
+	if !strings.HasSuffix(s.Slash(context.Background(), "np", ""), "(jeda)") {
 		t.Fatal("paused is not shown")
 	}
 	s.Close()

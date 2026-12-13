@@ -204,4 +204,3 @@ func TestNowCardHidesOnTimeHoldsUnderTheCursor(t *testing.T) {
 		t.Fatal("taken while busy")
 	}
 }
-

@@ -288,7 +288,7 @@ func run(cfgPath string, debug, background bool) error {
 	ov.LoadCharPos, ov.SaveCharPos = a.CharPos, a.SetCharPos             // and so does the place of the character
 	ov.ConfigurePrivacy(cfg.Privacy)
 	if cfg.Spotify.ClientID != "" { // the Spotify player: only when the Client ID is in the local config (Fase 22)
-		svc, ctl := newMusic(cfg.Spotify, func(t string) { ov.Say(t, 9*time.Second) }, log)
+		svc, ctl := newMusic(cfg, a, ov, log)
 		ov.Music = ctl
 		defer svc.Close()
 	}

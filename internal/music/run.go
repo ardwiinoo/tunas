@@ -117,6 +117,8 @@ func (s *Service) Run(ctx context.Context, c Cmd) string {
 		return Help
 	case KNow:
 		return s.nowText()
+	case KPanel:
+		return s.Panel(ctx)
 	case KSearch:
 		if _, ok := s.device(); !ok {
 			s.Connect(false)
@@ -338,4 +340,18 @@ func ParseQueue(b []byte) (cur *Track, rows []Track, ok bool) {
 		rows = append(rows, conv(i))
 	}
 	return cur, rows, true
+}
+
+// Panel is the text of "/musik" and of "Buka panel musik": the head with the state of the
+// connection, the song that plays and the queue.
+func (s *Service) Panel(ctx context.Context) string {
+	st := s.Status()
+	head := "Musik · " + ConnLine(st).String()
+	out := head + "\n" + s.nowText()
+	if st.State == Siap || st.State == Memutar || st.State == Jeda {
+		out += "\n" + s.QueueView(ctx)
+	} else if st.State == Mati {
+		out += "\nKetik /connect untuk menyambung."
+	}
+	return out
 }

@@ -145,6 +145,10 @@ const (
 	CmdMusicNext
 	CmdMusicPrev
 	CmdMusicWindow
+	CmdMusicNow
+	CmdMusicPanel
+	CmdMusicAnnounce
+	CmdMusicArtwork
 	CmdMusicClose
 	CmdCharacter
 	CmdLog
@@ -177,14 +181,19 @@ type MusicMenu struct {
 	Ready     bool   // the device is ready: Continue works
 	NeedLogin bool
 	WindowOn  bool
+	Conn      string // the head with its icon: "✓ Terhubung" (Fase 22d)
+	Announce  bool   // "Pengumuman" is on
+	Artwork   bool   // "Sampul" is on
 }
 
 // MusicControl is the player the overlay drives (the agent gives it; tests use a fake).
 type MusicControl interface {
 	Menu() MusicMenu
-	Do(cmd int)                                    // one of the CmdMusic* commands
-	Playing() bool                                 // a song plays now (the character sways)
-	Slash(ctx context.Context, args string) string // a line of /musik; the text for the bubble
+	Do(cmd int)    // one of the CmdMusic* commands
+	Playing() bool // a song plays now (the character sways)
+	// Slash runs "/name args" of the chat box (the commands of music.SlashNames) and gives the
+	// text for the bubble.
+	Slash(ctx context.Context, name, args string) string
 }
 
 // PrivacyAppItem is one app of the list.

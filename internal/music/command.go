@@ -88,6 +88,7 @@ const (
 	KConnect
 	KClose
 	KContinue
+	KPanel // "/musik" alone: the summary panel (Fase 22d)
 )
 
 // Cmd is a parsed /musik line.
@@ -101,7 +102,7 @@ type Cmd struct {
 func ParseCommand(args string) Cmd {
 	args = strings.TrimSpace(args)
 	if args == "" {
-		return Cmd{Kind: KNow}
+		return Cmd{Kind: KPanel}
 	}
 	head, rest, _ := strings.Cut(args, " ")
 	rest = strings.TrimSpace(rest)
