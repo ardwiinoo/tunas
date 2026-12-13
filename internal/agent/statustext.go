@@ -85,6 +85,9 @@ func (a *Agent) StatusReport(ctx context.Context, api interface {
 	if s, ok := a.Stats(); ok {
 		local = LocalStatusText(s)
 	}
+	if note := a.QueueNotes(ctx); note != "" {
+		local += "\n" + note
+	}
 	if api == nil {
 		return local
 	}

@@ -32,12 +32,14 @@ const (
 
 // Agent ties sampling, buffering, sync and the form machine together.
 type Agent struct {
-	Cfg     *config.Agent
-	Sampler Sampler
-	Buf     *Buffer
-	API     API
-	Log     *slog.Logger
-	Now     func() time.Time
+	qmu         sync.Mutex      // guards qNoEndpoint
+	qNoEndpoint map[string]bool // queues whose endpoint the server answered 404 to
+	Cfg         *config.Agent
+	Sampler     Sampler
+	Buf         *Buffer
+	API         API
+	Log         *slog.Logger
+	Now         func() time.Time
 	// OnForm is called when the computed form or speech changes (overlay hook).
 	OnForm func(out forms.Output)
 	// Proc reads the agent's own memory and CPU (statistics for /status).
