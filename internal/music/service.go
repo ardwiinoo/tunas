@@ -286,6 +286,13 @@ func (s *Service) audioTick() {
 	}
 	s.audio.Tick(s.now(), playing, AudioActions{
 		Resume: func() {
+			if p, ok := h.(interface{ Probe() []string }); ok {
+				go func() {
+					for _, l := range p.Probe() {
+						s.log.Info("music cdp " + l)
+					}
+				}()
+			}
 			s.send(map[string]any{"cmd": "diag"}) // what the page sees, before it is resumed
 			s.send(map[string]any{"cmd": "audio"})
 		},
@@ -583,6 +590,14 @@ func (s *Service) event(w http.ResponseWriter, r *http.Request) {
 		if ok, _ := e.Data["ok"].(bool); !ok {
 			s.setState(Galat, ErrNoWidevine)
 			s.say(Message(ErrNoWidevine))
+		}
+		return
+	}
+	if e.Name == "volume" { // the volume the player really has: the card follows it
+		if pct, ok := e.Data["pct"].(float64); ok && pct >= 0 && pct <= 100 {
+			s.mu.Lock()
+			s.vol = int(pct + 0.5)
+			s.mu.Unlock()
 		}
 		return
 	}

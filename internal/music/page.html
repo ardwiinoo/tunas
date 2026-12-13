@@ -65,7 +65,9 @@ window.onSpotifyWebPlaybackSDKReady = () => {
     enableMediaSession: true,
     getOAuthToken: (cb) => fetch("/token", {headers: H}).then(r => r.json()).then(j => cb(j.token)).catch(() => report("token_fetch_failed")),
   });
-  player.addListener("ready", ({device_id}) => { deviceId = device_id; report("ready", {ms: ms(), device_id}); });
+  // the card shows the volume the player really has (a new device starts at 50, not at 100)
+  const reportVolume = async () => { try { report("volume", {pct: Math.round((await player.getVolume()) * 100)}); } catch (e) {} };
+  player.addListener("ready", ({device_id}) => { deviceId = device_id; report("ready", {ms: ms(), device_id}); reportVolume(); });
   player.addListener("not_ready", () => report("not_ready", {ms: ms()}));
   for (const e of ["initialization_error", "authentication_error", "account_error", "playback_error"]) {
     player.addListener(e, ({message}) => report(e, {message}));

@@ -206,3 +206,15 @@ func TestDiagAttrsKeepOnlyNumbersFlagsAndKeyStatuses(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+// The card shows the volume of the player: the page reports what the SDK has (it starts at 50).
+func TestVolumeEventSyncsTheCard(t *testing.T) {
+	s, _, _, _ := newSvc(t)
+	if s.Volume() != -1 {
+		t.Fatalf("volume %d before the report", s.Volume())
+	}
+	post(s, "volume", map[string]any{"pct": 50})
+	if s.Volume() != 50 {
+		t.Fatalf("volume %d, want 50", s.Volume())
+	}
+}

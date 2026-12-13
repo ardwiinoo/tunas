@@ -390,3 +390,37 @@ func TestRealMixerOfEdge(t *testing.T) {
 		t.Logf("session pid=%d volume=%.2f muted=%v peak=%.3f", s.PID, s.Volume, s.Muted, s.Peak)
 	}
 }
+
+// TestRealProbeFrames starts the real Edge host with the debugging port on the tone page, which plays through an
+// AudioContext, and checks that the probe sees it in the frame (TUNAS_REAL_MUSIC=1).
+func TestRealProbeFrames(t *testing.T) {
+	if os.Getenv("TUNAS_REAL_MUSIC") == "" {
+		t.Skip("set TUNAS_REAL_MUSIC=1")
+	}
+	t.Setenv("TUNAS_MUSIC_DEBUG", "1")
+	url, _ := startBeatServer(t)
+	h := &edgeHost{}
+	if err := h.Start(url, false); err != nil {
+		t.Fatal(err)
+	}
+	defer h.Stop()
+	time.Sleep(8 * time.Second)
+	lines, perr := ProbeFrames(h.Dir())
+	if perr != nil {
+		time.Sleep(3 * time.Second)
+		lines, perr = ProbeFrames(h.Dir())
+	}
+	if perr != nil {
+		t.Log("probe error:", perr)
+	}
+	for _, l := range lines {
+		t.Log(l)
+	}
+	found := false
+	for _, l := range lines {
+		found = found || strings.Contains(l, "ctx0=running")
+	}
+	if !found {
+		t.Fatalf("the probe did not see the running AudioContext: %v", lines)
+	}
+}

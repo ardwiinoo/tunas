@@ -30,6 +30,20 @@ type edgeHost struct {
 	onHide func()
 	// off switches parts off for the audio matrix of 22g: "memflags", "guard", "job". Empty in production.
 	off map[string]bool
+	// debug is set when the debugging port was asked for (TUNAS_MUSIC_DEBUG=1)
+	debug bool
+}
+
+// Probe asks every frame of the player what media it holds (only with TUNAS_MUSIC_DEBUG=1).
+func (h *edgeHost) Probe() []string {
+	if !h.debug {
+		return nil
+	}
+	lines, err := ProbeFrames(h.dir)
+	if err != nil {
+		return []string{"probe_error=unreachable"}
+	}
+	return lines
 }
 
 // Pids are the processes of the player: the members of its Job, and no other process.
@@ -91,6 +105,9 @@ func (h *edgeHost) SetHideLog(f func()) { h.onHide = f }
 func (h *edgeHost) Dir() string { return h.dir }
 
 func (h *edgeHost) Start(pageURL string, show bool) error {
+	if os.Getenv("TUNAS_MUSIC_OFF") != "" && offFromEnv(os.Getenv("TUNAS_MUSIC_OFF"))["hide"] {
+		show = true // the diagnosis: a window that is seen, not hidden
+	}
 	exe, err := findEdge()
 	if err != nil {
 		return err
@@ -115,6 +132,11 @@ func (h *edgeHost) Start(pageURL string, show bool) error {
 		if !skip {
 			kept = append(kept, a)
 		}
+	}
+	if os.Getenv("TUNAS_MUSIC_DEBUG") == "1" { // the DevTools probe (cdp.go): a debugging port on 127.0.0.1, for the diagnosis only
+		_ = os.Remove(filepath.Join(h.dir, "DevToolsActivePort"))
+		kept = append(kept, "--remote-debugging-port=0")
+		h.debug = true
 	}
 	h.cmd = exec.Command(exe, append(kept, h.extra...)...)
 	if err := h.cmd.Start(); err != nil {
