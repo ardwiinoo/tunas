@@ -35,7 +35,6 @@ import (
 	"github.com/ardwiinoo/tunas/internal/domaincmd"
 	"github.com/ardwiinoo/tunas/internal/eod"
 	"github.com/ardwiinoo/tunas/internal/focus"
-	"github.com/ardwiinoo/tunas/internal/forms"
 	"github.com/ardwiinoo/tunas/internal/ghbackup"
 	"github.com/ardwiinoo/tunas/internal/holidays"
 	"github.com/ardwiinoo/tunas/internal/jokecmd"
@@ -409,53 +408,9 @@ func serve() error {
 
 	httpSrv := &http.Server{
 		Addr: cfg.HTTPAddr,
-		Handler: api.New(log, api.Options{DB: db, StatusSummary: statusSvc.Summary,
-			Calendar: calendarAPI{wl},
-			Notify:   func(ctx context.Context, text string) error { return tgBot.NotifyOwner(ctx, text) },
-			Command: func(ctx context.Context, cmd, args string) (string, bool) {
-				return laptopCommand(ctx, cmd, args, cmds, statusSvc, appsSvc, domainSvc, wl, lemSvc, quietSvc, petSvc, jokeCmd, cfg.Location)
-			},
-			// the bubble uses the same pipeline as Telegram (intent, fixed
-			// queries, confirmation), plus "cari ..." for web search
-			Chat: func(ctx context.Context, form, text string, history []api.ChatTurn) (api.ChatResult, error) {
-				// /cari from the bubble (the allowed command; "cari ..." works too)
-				if q, ok := searchQuery(text); ok {
-					r := asst.Search(ctx, q)
-					res := api.ChatResult{Reply: r.Text, Search: r.Searched}
-					for _, s := range r.Sources {
-						res.Sources = append(res.Sources, api.ChatSource{Title: s.Title, URL: s.URL})
-					}
-					return res, nil
-				}
-				f := forms.Form(form)
-				if !forms.Valid(f) {
-					f = asst.ActiveForm(ctx)
-				}
-				hist := make([]llm.Message, len(history))
-				for i, t := range history {
-					hist[i] = llm.Message{Role: t.Role, Content: t.Text}
-				}
-				r, err := asst.Handle(ctx, f, text, hist)
-				return api.ChatResult{Reply: r.Text, ConfirmID: assist.ConfirmID(r)}, err
-			},
-			Confirm:  asst.Confirm,
-			Worklog:  worklogAPI{svc: wl, rem: rem},
-			Overtime: overtimeAPI{lemSvc},
-			Pet:      petAPI{petSvc},
-			Jokes:    jokeSvc,
-			Day:      func(ctx context.Context) (any, error) { return daySvc.Day(ctx) },
-			Ambient: func(ctx context.Context) (*time.Time, string, error) {
-				u, err := quietSvc.Until(ctx)
-				if err != nil {
-					return nil, "", err
-				}
-				lv, err := quietSvc.Level(ctx)
-				if u.IsZero() {
-					return nil, lv, err
-				}
-				return &u, lv, err
-			},
-		}),
+		Handler: api.New(log, apiOptions(apiDeps{DB: db, Status: statusSvc, WL: wl, Rem: rem, Lembur: lemSvc, Quiet: quietSvc, Pet: petSvc, JokeCmd: jokeCmd, Jokes: jokeSvc,
+			Day: daySvc, Focus: focusSvc, Asst: asst, Cmds: cmds, Apps: appsSvc, Domain: domainSvc, Loc: cfg.Location,
+			NotifyOwner: func(ctx context.Context, text string) error { return tgBot.NotifyOwner(ctx, text) }})),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
