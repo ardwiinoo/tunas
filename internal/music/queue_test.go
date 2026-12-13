@@ -108,7 +108,7 @@ func TestTenCopiesOfTheSongAreExplainedOnlyWhenRepeatIsTrack(t *testing.T) {
 		repeat   string
 		wantRows int
 		wantNote bool
-	}{{"track", 0, true}, {"off", 10, false}} {
+	}{{"track", 0, true}, {"off", 0, false}} {
 		body := `{"currently_playing":{"name":"Now","uri":"u0"},"queue":[` + strings.TrimSuffix(strings.Repeat(`{"name":"Now","uri":"u0","artists":[{"name":"X"}]},`, 10), ",") + `]}`
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
@@ -132,7 +132,7 @@ func TestTenCopiesOfTheSongAreExplainedOnlyWhenRepeatIsTrack(t *testing.T) {
 				spotify++
 			}
 		}
-		if !ok || spotify != tc.wantRows || s.RepeatingTrack() != tc.wantNote {
+		if !ok || spotify != tc.wantRows || s.RepeatingTrack() != tc.wantNote || s.NoNextSong() != !tc.wantNote {
 			t.Fatalf("repeat=%s: rows=%d note=%v ok=%v", tc.repeat, spotify, s.RepeatingTrack(), ok)
 		}
 		if l := logs.String(); !strings.Contains(l, "repeat_state="+tc.repeat) || !strings.Contains(l, "same_as_playing=10") || strings.Contains(l, "SECRET") || strings.Contains(l, "Now") {

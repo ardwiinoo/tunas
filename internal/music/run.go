@@ -485,12 +485,17 @@ func (s *Service) spotifyQueue(ctx context.Context) ([]Track, bool) {
 			rep, shuf := s.np.Repeat, s.np.Shuffle // what the player says (the SDK), as an enum and a flag
 			s.mu.Unlock()
 			s.log.Info("music queue read", "items", n, "distinct", distinct, "same_as_playing", same, "repeat", rep, "shuffle", shuf)
-			s.qRepeatTrack = false
-			if n > 1 && distinct == 1 && same == n { // the same song many times: ask the account what repeat is
-				s.qRepeatTrack = s.repeatProbe(ctx)
-			}
-			if s.qRepeatTrack {
-				r = nil // proven: the copies are the repeat of the song, not a queue (the card says "Mengulang lagu")
+			s.qRepeatTrack, s.qNoNext = false, false
+			if n > 1 && distinct == 1 && same == n {
+				// Only copies of the song that plays. Tunas sends one uri and never adds to the queue of Spotify
+				// (log: no POST /me/player/queue), repeat is off (repeat probe): it is the filler of Spotify for a
+				// song that plays without a list, not a queue. It is folded, and the log line above keeps the evidence.
+				if s.repeatProbe(ctx) {
+					s.qRepeatTrack = true
+				} else {
+					s.qNoNext = true
+				}
+				r = nil
 			}
 			rows, ok = r, true
 		}
@@ -533,6 +538,13 @@ func (s *Service) RepeatingTrack() bool {
 	s.qmu.Lock()
 	defer s.qmu.Unlock()
 	return s.qRepeatTrack
+}
+
+// NoNextSong says that Spotify listed only copies of the playing song: there is no song after it.
+func (s *Service) NoNextSong() bool {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	return s.qNoNext
 }
 
 // ParseQueue reads the answer of GET /me/player/queue: the song playing and the songs after it.

@@ -38,6 +38,7 @@ type Config struct {
 
 // Service is the player. All of its methods may be called from any goroutine.
 type Service struct {
+	qNoNext      bool      // the queue read was only copies of the playing song (guarded by qmu)
 	qRepeatTrack bool      // the queue read was the repeat of one song (guarded by qmu)
 	repeatAt     time.Time // the last GET /me/player for repeat (guarded by qmu)
 	repeatWas    bool
@@ -653,6 +654,11 @@ func (s *Service) event(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.log.Debug("music page", attrs...)
+	if e.Name == "playback_error" { // the SDK text is generic ("Playback error", "no list was loaded"); only plain words pass
+		if m, _ := e.Data["message"].(string); len(m) <= 80 && plainText.MatchString(m) {
+			s.log.Info("music playback_error", "message", m)
+		}
+	}
 	if e.Name == "media_diag" || e.Name == "eme_status" { // evidence for a silent player: flags, numbers and key statuses only
 		s.log.Info("music "+e.Name, diagAttrs(e.Data)...)
 		return
@@ -1060,3 +1066,5 @@ func diagAttrs(data map[string]any) []any {
 	}
 	return out
 }
+
+var plainText = regexp.MustCompile(`^[A-Za-z .,;:'-]*$`)

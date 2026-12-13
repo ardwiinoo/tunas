@@ -140,6 +140,8 @@ func (m *musicControl) QueueRows(ctx context.Context) ([]overlay.MusicRow, strin
 		note = music.QueueNote
 	} else if m.s.RepeatingTrack() {
 		note = "Mengulang lagu."
+	} else if m.s.NoNextSong() {
+		note = "Belum ada lagu berikutnya."
 	}
 	return out, note, true
 }

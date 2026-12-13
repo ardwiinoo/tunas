@@ -81,6 +81,9 @@ func (w *AudioWatch) Tick(now time.Time, playing bool, act AudioActions) {
 		return
 	}
 	pids := w.Pids()
+	if len(pids) == 0 {
+		return // no process of the player is known (no Job): nothing can be heard about, so no verdict
+	}
 	ss, err := w.Sess.Read(pids)
 	if err != nil {
 		return // cannot read: no verdict

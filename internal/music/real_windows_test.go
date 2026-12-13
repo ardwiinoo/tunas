@@ -424,3 +424,46 @@ func TestRealProbeFrames(t *testing.T) {
 		t.Fatalf("the probe did not see the running AudioContext: %v", lines)
 	}
 }
+
+// TestRealJobHoldsTheAudioProcess checks that the process that plays the sound (the audio service of Edge) is a
+// member of the Job of the host, so that AudioWatch looks at the right sessions (TUNAS_REAL_MUSIC=1).
+func TestRealJobHoldsTheAudioProcess(t *testing.T) {
+	if os.Getenv("TUNAS_REAL_MUSIC") == "" {
+		t.Skip("set TUNAS_REAL_MUSIC=1")
+	}
+	url, _ := startBeatServer(t)
+	h := &edgeHost{dir: t.TempDir()}
+	if err := h.Start(url, false); err != nil {
+		t.Fatal(err)
+	}
+	defer h.Stop()
+	time.Sleep(9 * time.Second)
+	inJob := map[uint32]bool{}
+	for _, p := range h.Pids() {
+		inJob[p] = true
+	}
+	out, _ := exec.Command("powershell", "-NoProfile", "-Command", "(Get-Process msedge -ErrorAction SilentlyContinue).Id -join ','").Output()
+	all := map[uint32]bool{}
+	for _, f := range strings.Split(strings.TrimSpace(string(out)), ",") {
+		if n, err := strconv.Atoi(f); err == nil {
+			all[uint32(n)] = true
+		}
+	}
+	ss, err := systemAudio().Read(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("job pids %d, sessions of any msedge %d", len(inJob), len(ss))
+	for _, s := range ss {
+		t.Logf("session pid=%d peak=%.3f inJob=%v", s.PID, s.Peak, inJob[s.PID])
+	}
+	mine := 0
+	for _, s := range ss {
+		if inJob[s.PID] && s.Peak > 0 {
+			mine++
+		}
+	}
+	if mine == 0 {
+		t.Fatal("the sound comes from a process that is not in the Job: AudioWatch would call it silent")
+	}
+}

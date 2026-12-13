@@ -151,3 +151,15 @@ func TestAudioWatchDoesNothingWhenNotPlaying(t *testing.T) {
 		t.Fatal("the silence was counted across a pause")
 	}
 }
+
+// Without a known process (no Job) nothing can be heard about the player: that is no verdict, not "Senyap"
+// (the owner heard the music while the card said Senyap).
+func TestNoProcessesIsNoVerdict(t *testing.T) {
+	f := &fakeAudio{vol: 1}
+	r := newRig(f)
+	r.w.Pids = func() map[uint32]bool { return map[uint32]bool{} }
+	r.run(30*time.Second, true)
+	if r.w.State() != AudioUnknown || len(r.logs) != 0 || f.reads != 0 {
+		t.Fatalf("state %v logs %v reads %d", r.w.State(), r.logs, f.reads)
+	}
+}

@@ -82,6 +82,7 @@ type fakeHost struct{ started, stopped int }
 func (f *fakeHost) Start(string, bool) error { f.started++; return nil }
 func (f *fakeHost) Stop()                    { f.stopped++ }
 func (f *fakeHost) Dir() string              { return "" }
+func (f *fakeHost) Pids() []uint32           { return []uint32{1} } // a Job with one process
 
 type fakeProt struct{}
 
