@@ -42,7 +42,7 @@ func (o *Overlay) gripUnderCursor() bool {
 	if o.drag != nil {
 		return true
 	}
-	if o.cal != nil || o.mc != nil || o.jokeImg.Active() || o.scale <= 0 {
+	if o.cal != nil || o.jokeImg.Active() || o.scale <= 0 {
 		return false
 	}
 	var pt point32
@@ -67,7 +67,7 @@ func (o *Overlay) mouseMove(lp uintptr, now time.Time) {
 	}
 	hit := HitNone
 	switch {
-	case o.cal != nil, o.mc != nil:
+	case o.cal != nil:
 	case o.jokeImg.Active(): // the cursor is over the picture or not (it counts like the bubble)
 		x, y := float64(int16(lp&0xFFFF))/o.scale, float64(int16(lp>>16))/o.scale
 		if o.jokeImg.Card().PlaceIn(float64(o.winW), float64(o.winH)).Contains(x, y) {

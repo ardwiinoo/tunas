@@ -240,14 +240,6 @@ func (o *Overlay) trayCommand(cmd int, info MenuInfo) {
 		return
 	}
 	if cmd >= CmdMusicConnect && cmd <= CmdMusicClose && o.Music != nil {
-		if cmd == CmdMusicSearch {
-			o.OpenChat("/search ")
-			return
-		}
-		if cmd == CmdMusicPanel {
-			o.openMusic(now)
-			return
-		}
 		o.Music.Do(cmd)
 		return
 	}

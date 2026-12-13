@@ -45,7 +45,7 @@ func TestMusicCommandNamesDoNotClash(t *testing.T) {
 		}
 	}
 	// the names of the PRD are all there
-	for _, want := range []string{"play", "search", "add", "queue", "np", "nowplaying", "pause", "resume", "skip", "next", "prev", "previous", "volume", "shuffle", "repeat", "connect", "disconnect", "musik"} {
+	for _, want := range []string{"np", "nowplaying", "music", "musik"} {
 		if !seen[want] {
 			t.Errorf("/%s is missing", want)
 		}
@@ -62,7 +62,7 @@ func TestMusicTrayMenuItems(t *testing.T) {
 	if items[0].Text != "✓ Terhubung" || !items[0].Grayed {
 		t.Fatalf("head: %+v", items[0])
 	}
-	for _, id := range []int{CmdMusicConnect, CmdMusicClose, CmdMusicNow, CmdMusicPanel, CmdMusicAnnounce, CmdMusicArtwork} {
+	for _, id := range []int{CmdMusicConnect, CmdMusicClose, CmdMusicNow, CmdMusicAnnounce, CmdMusicArtwork} {
 		if _, ok := byID[id]; !ok {
 			t.Errorf("item %d missing", id)
 		}

@@ -499,11 +499,11 @@ func TestMusicSubmenu(t *testing.T) {
 		return MenuItem{}
 	}
 	closed := musicItems(MusicMenu{Show: true, Status: "Musik: mati"})
-	if has(closed, CmdMusicConnect).Grayed || !has(closed, CmdMusicToggle).Grayed || !has(closed, CmdMusicClose).Grayed {
+	if has(closed, CmdMusicConnect).Grayed || !has(closed, CmdMusicClose).Grayed {
 		t.Fatal("closed: connect on, controls off")
 	}
 	ready := musicItems(MusicMenu{Show: true, Running: true, Ready: true})
-	if !has(ready, CmdMusicConnect).Grayed || has(ready, CmdMusicToggle).Grayed || has(ready, CmdMusicContinue).Grayed {
+	if !has(ready, CmdMusicConnect).Grayed {
 		t.Fatal("ready: controls on")
 	}
 	login := musicItems(MusicMenu{Show: true, Running: true, NeedLogin: true})

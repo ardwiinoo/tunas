@@ -174,7 +174,7 @@ func privacyItems(m PrivacyMenu) []MenuItem {
 
 // musicItems is the submenu "Musik" of the tray menu (Fase 22, 22d).
 func musicItems(m MusicMenu) []MenuItem {
-	connect, closeText := "Sambungkan Tunas ke Spotify", "Putuskan dari Spotify"
+	connect := "Sambungkan Tunas ke Spotify"
 	if m.NeedLogin {
 		connect = "Masuk Spotify…"
 	}
@@ -185,19 +185,10 @@ func musicItems(m MusicMenu) []MenuItem {
 	return []MenuItem{
 		{Text: head, Grayed: true},
 		{ID: CmdMusicConnect, Text: connect, Grayed: m.Running && !m.NeedLogin},
-		{ID: CmdMusicClose, Text: closeText, Grayed: !m.Running},
+		{ID: CmdMusicClose, Text: "Putuskan dari Spotify", Grayed: !m.Running},
 		{Sep: true},
 		{ID: CmdMusicNow, Text: "Sedang diputar", Grayed: !m.Ready},
-		{ID: CmdMusicPanel, Text: "Buka kartu musik"},
-		{ID: CmdMusicSearch, Text: "Cari lagu…"},
-		{ID: CmdMusicContinue, Text: "Lanjutkan musik di Tunas", Grayed: !m.Ready},
-		{Sep: true},
-		{ID: CmdMusicToggle, Text: "Putar / jeda", Grayed: !m.Ready},
-		{ID: CmdMusicNext, Text: "Berikutnya", Grayed: !m.Ready},
-		{ID: CmdMusicPrev, Text: "Sebelumnya", Grayed: !m.Ready},
-		{Sep: true},
 		{ID: CmdMusicAnnounce, Text: "Pengumuman lagu", Checked: m.Announce},
 		{ID: CmdMusicArtwork, Text: "Sampul", Checked: m.Artwork},
-		{ID: CmdMusicWindow, Text: "Tampilkan jendela pemutar (untuk satu klik)", Checked: m.WindowOn, Grayed: !m.Running},
 	}
 }
