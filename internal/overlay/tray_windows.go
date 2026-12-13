@@ -158,6 +158,9 @@ func (o *Overlay) menuInfo() MenuInfo {
 		DNDUntil: o.dndText(),
 	}
 	info.Privacy = o.privMenu()
+	if o.Music != nil {
+		info.Music = o.Music.Menu()
+	}
 	if !o.bsize.IsDefault() {
 		info.BubbleSize = fmt.Sprintf("%d×%d", o.bsize.W, o.bsize.H)
 	}
@@ -234,6 +237,10 @@ func (o *Overlay) appendItems(m uintptr, items []MenuItem) {
 func (o *Overlay) trayCommand(cmd int, info MenuInfo) {
 	now := time.Now()
 	if o.privCommand(cmd, now) {
+		return
+	}
+	if cmd >= CmdMusicConnect && cmd <= CmdMusicClose && o.Music != nil {
+		o.Music.Do(cmd)
 		return
 	}
 	switch cmd {

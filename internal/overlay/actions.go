@@ -43,6 +43,9 @@ func Actions(i MenuInfo) []Action {
 	if i.Privacy.Show {
 		out = append(out, tray(MenuItem{Text: "Privasi", Sub: privacyItems(i.Privacy)}))
 	}
+	if i.Music.Show {
+		out = append(out, tray(MenuItem{Text: "Musik", Sub: musicItems(i.Music)}))
+	}
 	if i.GameOn {
 		out = append(out, both(MenuItem{ID: CmdWater, Text: "Siram"}))
 	}
@@ -165,6 +168,27 @@ func privacyItems(m PrivacyMenu) []MenuItem {
 	}
 	if m.HotkeyBroken {
 		items = append(items, MenuItem{Text: "Tombol pintas tidak terpasang (dipakai aplikasi lain)", Grayed: true})
+	}
+	return items
+}
+
+// musicItems is the submenu "Musik" of the tray menu (Fase 22).
+func musicItems(m MusicMenu) []MenuItem {
+	connect := "Sambungkan Tunas ke Spotify"
+	if m.NeedLogin {
+		connect = "Masuk Spotify…"
+	}
+	items := []MenuItem{
+		{Text: m.Status, Grayed: true},
+		{ID: CmdMusicConnect, Text: connect, Grayed: m.Running && !m.NeedLogin},
+		{ID: CmdMusicContinue, Text: "Lanjutkan musik di Tunas", Grayed: !m.Ready},
+		{Sep: true},
+		{ID: CmdMusicToggle, Text: "Putar / jeda", Grayed: !m.Ready},
+		{ID: CmdMusicNext, Text: "Berikutnya", Grayed: !m.Ready},
+		{ID: CmdMusicPrev, Text: "Sebelumnya", Grayed: !m.Ready},
+		{Sep: true},
+		{ID: CmdMusicWindow, Text: "Tampilkan jendela pemutar (untuk satu klik)", Checked: m.WindowOn, Grayed: !m.Running},
+		{ID: CmdMusicClose, Text: "Tutup pemutar", Grayed: !m.Running},
 	}
 	return items
 }

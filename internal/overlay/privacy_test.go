@@ -487,3 +487,41 @@ func TestPrivacyCommandIDsAreUnique(t *testing.T) {
 		t.Fatal("the app commands run into the fixed ones")
 	}
 }
+
+func TestMusicSubmenu(t *testing.T) {
+	has := func(items []MenuItem, id int) MenuItem {
+		for _, it := range items {
+			if it.ID == id {
+				return it
+			}
+		}
+		t.Fatalf("no item %d", id)
+		return MenuItem{}
+	}
+	closed := musicItems(MusicMenu{Show: true, Status: "Musik: mati"})
+	if has(closed, CmdMusicConnect).Grayed || !has(closed, CmdMusicToggle).Grayed || !has(closed, CmdMusicClose).Grayed {
+		t.Fatal("closed: connect on, controls off")
+	}
+	ready := musicItems(MusicMenu{Show: true, Running: true, Ready: true})
+	if !has(ready, CmdMusicConnect).Grayed || has(ready, CmdMusicToggle).Grayed || has(ready, CmdMusicContinue).Grayed {
+		t.Fatal("ready: controls on")
+	}
+	login := musicItems(MusicMenu{Show: true, Running: true, NeedLogin: true})
+	if it := has(login, CmdMusicConnect); it.Grayed || it.Text != "Masuk Spotify…" {
+		t.Fatalf("%+v", it)
+	}
+	var in []MenuItem
+	for _, it := range TrayMenu(MenuInfo{CharacterShown: true, Music: MusicMenu{Show: true}}) {
+		if it.Text == "Musik" {
+			in = it.Sub
+		}
+	}
+	if len(in) == 0 {
+		t.Fatal("no Musik submenu")
+	}
+	for _, it := range TrayMenu(MenuInfo{CharacterShown: true}) {
+		if it.Text == "Musik" {
+			t.Fatal("Musik shown without a player")
+		}
+	}
+}

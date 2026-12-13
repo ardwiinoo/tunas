@@ -192,6 +192,9 @@ type Overlay struct {
 	OnTegur      func(working bool)    // the owner answered the distraction nudge
 	OnChoice     func(kind, id string) // the owner answered a choice bubble (id "" = closed with Esc)
 	OnQuit       func()                // tray "Keluar"
+	// Music is the Spotify player (Fase 22); nil = no Musik menu.
+	Music MusicControl
+
 	// OnClickJoke is called after the owner clicked the character and it reacted: a
 	// daily joke may follow (Fase 14b). Called on the UI thread; it must not wait.
 	OnClickJoke func(now time.Time)

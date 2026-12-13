@@ -137,6 +137,13 @@ const (
 	CmdPrivLookMono
 	CmdPrivLookNoir
 	CmdPrivCalibrate
+	CmdMusicConnect
+	CmdMusicContinue
+	CmdMusicToggle
+	CmdMusicNext
+	CmdMusicPrev
+	CmdMusicWindow
+	CmdMusicClose
 	CmdCharacter
 	CmdLog
 	CmdConfigDir
@@ -158,6 +165,22 @@ type PrivacyMenu struct {
 	Apps         []PrivacyAppItem
 	HotkeyBroken bool   // the hotkey could not be registered
 	Status       string // "Tirai: aktif, 1 jendela"
+}
+
+// MusicMenu is what the Musik submenu shows (Fase 22).
+type MusicMenu struct {
+	Show      bool
+	Status    string // "Musik: memutar"
+	Running   bool   // the player is open (any state but closed)
+	Ready     bool   // the device is ready: Continue works
+	NeedLogin bool
+	WindowOn  bool
+}
+
+// MusicControl is the player the overlay drives (the agent gives it; tests use a fake).
+type MusicControl interface {
+	Menu() MusicMenu
+	Do(cmd int) // one of the CmdMusic* commands
 }
 
 // PrivacyAppItem is one app of the list.
@@ -197,4 +220,5 @@ type MenuInfo struct {
 	DNDUntil        string // "HH:MM" while do-not-disturb is on, else ""
 	BubbleSize      string // "" for the default size, else "420×200"
 	Privacy         PrivacyMenu
+	Music           MusicMenu
 }
