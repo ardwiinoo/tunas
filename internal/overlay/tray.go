@@ -194,6 +194,15 @@ type MusicControl interface {
 	// Slash runs "/name args" of the chat box (the commands of music.SlashNames) and gives the
 	// text for the bubble.
 	Slash(ctx context.Context, name, args string) string
+
+	// What the music card (Fase 22e) needs. Snapshot reads memory only.
+	Snapshot() MusicSnap
+	Search(ctx context.Context, text string) ([]MusicRow, string) // at most five; the second is a message
+	PlayRow(ctx context.Context, r MusicRow) string               // "" = done, else a message
+	AddRow(ctx context.Context, r MusicRow) string
+	QueueRows(ctx context.Context) (rows []MusicRow, note string, ok bool)
+	SetVolume(pct int)
+	Cover(ctx context.Context, url string) []byte // nil: no cover (the card shows a note)
 }
 
 // PrivacyAppItem is one app of the list.

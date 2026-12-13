@@ -91,7 +91,7 @@ func (o *Overlay) restorePos(p *CharPos, now time.Time) {
 // canDragChar says whether a press on the character may become a drag: not while a
 // card is up or the text box is open (a choice bubble moves along with the character).
 func (o *Overlay) canDragChar() bool {
-	return o.cal == nil && !o.jokeImg.Active() && !o.p.Typing() && o.keyMove == nil && o.gate.Mode() == DragNone
+	return o.cal == nil && o.mc == nil && !o.jokeImg.Active() && !o.p.Typing() && o.keyMove == nil && o.gate.Mode() == DragNone
 }
 
 // insets are the places the magnet pulls to: where the default corner puts the box.

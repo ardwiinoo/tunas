@@ -244,6 +244,10 @@ func (o *Overlay) trayCommand(cmd int, info MenuInfo) {
 			o.OpenChat("/search ")
 			return
 		}
+		if cmd == CmdMusicPanel {
+			o.openMusic(now)
+			return
+		}
 		o.Music.Do(cmd)
 		return
 	}

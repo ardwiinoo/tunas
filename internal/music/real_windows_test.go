@@ -1,0 +1,132 @@
+//go:build windows
+
+package music
+
+import (
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+)
+
+// beatPage plays a tone and reports, once a second, the clock of the page, the clock of the audio
+// and whether the page counts as hidden. It stands in for the player page, which needs an account.
+const beatPage = `<!doctype html><title>Tunas test</title><script>
+const ctx = new AudioContext(); const o = ctx.createOscillator(); const g = ctx.createGain(); g.gain.value = 0.001;
+o.connect(g); g.connect(ctx.destination); o.start(); ctx.resume();
+let n = 0, ticks = 0, fast = 0;
+setInterval(() => { fast++; }, 100);
+setInterval(() => { n++; ticks = fast; fast = 0; fetch("/beat", {method: "POST", body: JSON.stringify({n, ticks, audio: ctx.currentTime, state: ctx.state, hidden: document.hidden, vis: document.visibilityState})}); }, 1000);
+</script>`
+
+type beat struct {
+	N      int     `json:"n"`
+	Ticks  int     `json:"ticks"` // how often a 100 ms timer ran in the last second (10 when not throttled)
+	Audio  float64 `json:"audio"`
+	State  string  `json:"state"`
+	Hidden bool    `json:"hidden"`
+	Vis    string  `json:"vis"`
+}
+
+func startBeatServer(t *testing.T) (url string, beats func() []beat) {
+	var mu sync.Mutex
+	var got []beat
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(beatPage))
+	})
+	mux.HandleFunc("/beat", func(w http.ResponseWriter, r *http.Request) {
+		var b beat
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		mu.Lock()
+		got = append(got, b)
+		mu.Unlock()
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return "http://" + ln.Addr().String() + "/", func() []beat { mu.Lock(); defer mu.Unlock(); return append([]beat(nil), got...) }
+}
+
+// testWindows are the windows of the processes the host started.
+func testWindows(ws WindowSystem, root int) (out []WinInfo) {
+	fam := ws.Family(uint32(root))
+	for _, w := range ws.Windows() {
+		if IsHostWindow(w, fam) {
+			out = append(out, w)
+		}
+	}
+	return
+}
+
+// TestRealHostIsNotInAltTabAndKeepsPlaying is the proof of defect 4 and of the audio under a hidden window.
+// TUNAS_REAL_MUSIC=1 opens a real Edge window.
+func TestRealHostIsNotInAltTabAndKeepsPlaying(t *testing.T) {
+	if os.Getenv("TUNAS_REAL_MUSIC") == "" {
+		t.Skip("set TUNAS_REAL_MUSIC=1 to open a real Edge window")
+	}
+	url, beats := startBeatServer(t)
+	h := &edgeHost{}
+	if err := h.Start(url, false); err != nil {
+		t.Fatal(err)
+	}
+	defer h.Stop()
+	ws := systemWindows()
+	var seen []WinInfo
+	listed := false
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) && len(beats()) < 3 {
+		for _, w := range testWindows(ws, h.cmd.Process.Pid) {
+			seen = append(seen, w)
+			if InAltTab(w) {
+				listed = true
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if len(seen) == 0 {
+		t.Fatal("the host window was never found")
+	}
+	last := seen[len(seen)-1]
+	t.Logf("windows seen: %d; last: visible=%v ex=%#x ownerless=%v inAltTab=%v anyTimeInAltTab=%v", len(seen), last.Visible, last.Ex, last.Owner == 0, InAltTab(last), listed)
+	// the page keeps running for 12 more seconds with the window hidden
+	secs := 12
+	if v, err := strconv.Atoi(os.Getenv("TUNAS_REAL_SECONDS")); err == nil && v > 0 {
+		secs = v
+	}
+	time.Sleep(time.Duration(secs) * time.Second)
+	bs := beats()
+	slow := 0
+	for _, b := range bs[2:] {
+		if b.Ticks < 8 {
+			slow++
+		}
+	}
+	t.Logf("beats whose 100 ms timer was throttled: %d of %d", slow, len(bs)-2)
+	if slow > 0 {
+		t.Fatalf("timers were throttled in %d beats", slow)
+	}
+	if len(bs) < secs-4 {
+		t.Fatalf("only %d heartbeats in about 15 s: the page was throttled", len(bs))
+	}
+	first, lastB := bs[0], bs[len(bs)-1]
+	t.Logf("beats=%d first={n:%d audio:%.1f %s hidden:%v} last={n:%d audio:%.1f %s hidden:%v vis:%s}", len(bs), first.N, first.Audio, first.State, first.Hidden, lastB.N, lastB.Audio, lastB.State, lastB.Hidden, lastB.Vis)
+	if lastB.State != "running" || lastB.Audio-first.Audio < float64(len(bs)-1)*0.8 {
+		t.Fatalf("the audio clock stalled: %.1f s over %d beats, state %s", lastB.Audio-first.Audio, len(bs), lastB.State)
+	}
+	now := testWindows(ws, h.cmd.Process.Pid)
+	for _, w := range now {
+		if InAltTab(w) {
+			t.Fatalf("the host window is in Alt+Tab: %+v", w)
+		}
+	}
+}

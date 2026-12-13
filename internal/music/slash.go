@@ -14,7 +14,7 @@ import (
 // SlashNames is every command name the player takes from the chat box. A test checks that none
 // of them is the name of another command of the agent or the bot.
 var SlashNames = []string{
-	"musik", "play", "search", "add", "queue", "np", "nowplaying", "pause", "resume",
+	"musik", "music", "play", "search", "add", "queue", "np", "nowplaying", "pause", "resume",
 	"skip", "next", "prev", "previous", "volume", "shuffle", "repeat", "connect", "disconnect",
 }
 
@@ -74,7 +74,7 @@ func ParseSlash(name, args string) Cmd {
 		return n, err == nil
 	}
 	switch name {
-	case "musik":
+	case "musik", "music":
 		return ParseCommand(args)
 	case "play":
 		if args == "" {

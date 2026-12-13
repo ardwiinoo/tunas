@@ -67,10 +67,24 @@ func (s *Service) trackChanged() {
 
 // ---- the connection line of the panel and the tray (text and icon, not a colour alone) ----
 
-// Conn is one line for the head of the panel: an icon and a text, and whether the button
-// "Masuk ke Spotify" goes with it. connecting is true for the three-dot state.
+// ConnKind is the state of the connection as the card draws it: each kind has its own shape (a
+// filled dot, a ring, three dots, a warning, a key), so the state is never told by a colour alone.
+type ConnKind int
+
+// The kinds of connection.
+const (
+	ConnOff ConnKind = iota
+	ConnConnecting
+	ConnOn
+	ConnLogin
+	ConnError
+)
+
+// Conn is the head of the card: a kind (drawn as a shape by the card) and a text, and whether the
+// button "Masuk ke Spotify" goes with it.
 type Conn struct {
-	Icon, Text string
+	Kind       ConnKind
+	Text       string
 	Login      bool
 	Connecting bool
 }
@@ -79,22 +93,22 @@ type Conn struct {
 func ConnLine(st Status) Conn {
 	switch st.State {
 	case Mati:
-		return Conn{Icon: "○", Text: "Terputus"}
+		return Conn{Kind: ConnOff, Text: "Terputus"}
 	case Mulai:
-		return Conn{Icon: "…", Text: "Menghubungkan", Connecting: true}
+		return Conn{Kind: ConnConnecting, Text: "Menghubungkan", Connecting: true}
 	case Siap, Memutar, Jeda:
-		return Conn{Icon: "✓", Text: "Terhubung"}
+		return Conn{Kind: ConnOn, Text: "Terhubung"}
 	case Galat:
 		if st.NeedLogin || st.Code == ErrAuth {
-			return Conn{Icon: "!", Text: "Perlu masuk", Login: true}
+			return Conn{Kind: ConnLogin, Text: "Perlu masuk", Login: true}
 		}
-		return Conn{Icon: "⚠", Text: "Galat: " + Message(st.Code)}
+		return Conn{Kind: ConnError, Text: "Galat: " + Message(st.Code)}
 	}
-	return Conn{Icon: "○", Text: "Terputus"}
+	return Conn{Kind: ConnOff, Text: "Terputus"}
 }
 
-// String is "✓ Terhubung".
-func (c Conn) String() string { return c.Icon + " " + c.Text }
+// String is the text of the state.
+func (c Conn) String() string { return c.Text }
 
 // ---- the queue (at most eight rows) ----
 
@@ -104,7 +118,7 @@ const MaxQueueRows = 8
 // QueueNote is the sentence shown when Spotify's own queue cannot be read.
 const QueueNote = "Antrean Spotify tidak bisa dibaca; ini hanya lagu yang kamu tambahkan lewat Tunas."
 
-// FormatQueue is the text of /queue. cur (may be empty) is the song playing, marked with "▶";
+// FormatQueue is the text of /queue. cur (may be empty) is the song playing, put first;
 // rows are the songs after it; note (may be empty) is a line put first. At most eight rows
 // show, with "dan N lagi" for the rest.
 func FormatQueue(cur *Track, rows []Track, note string) string {
@@ -113,7 +127,7 @@ func FormatQueue(cur *Track, rows []Track, note string) string {
 		b.WriteString(note + "\n")
 	}
 	if cur != nil {
-		fmt.Fprintf(&b, "▶ %s · %s\n", cur.Title, cur.Artist)
+		fmt.Fprintf(&b, "Sekarang: %s · %s\n", cur.Title, cur.Artist)
 	}
 	if len(rows) == 0 {
 		b.WriteString("Antrean kosong. Tambah lagu dengan /add <judul>.")

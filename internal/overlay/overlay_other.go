@@ -80,6 +80,12 @@ func (*Overlay) Cheer(string, time.Duration) {}
 // Say does nothing.
 func (*Overlay) Say(string, time.Duration) {}
 
+// IsMusicCommand reports whether chat input is "/music" or "/musik" alone.
+func IsMusicCommand(s string) bool {
+	name, args, ok := SlashCommand(s)
+	return ok && args == "" && (name == "music" || name == "musik")
+}
+
 // ShowNowPlaying does nothing.
 func (*Overlay) ShowNowPlaying(string, string, []byte, int, bool) {}
 

@@ -62,6 +62,7 @@ func TestParseSlashTable(t *testing.T) {
 		{"disconnect", "", KDisconnect, 0, ""},
 		// /musik keeps the commands of 22b
 		{"musik", "", KPanel, 0, ""},
+		{"music", "", KPanel, 0, ""},
 		{"musik", "jeda", KPause, 0, ""},
 		{"musik", "antre 2", KQueue, 2, ""},
 		{"musik", "putar 3", KPlay, 3, ""},
