@@ -175,7 +175,9 @@ func DrawMusic(c *Canvas, card *MusicCard, cover *ImageCard, face font.Face, mea
 		iconNote(c, cx, cy, cw, chh, s, muAccnt)
 	}
 	if snap.HasTrack {
-		put(clip(snap.Title, measure, l.Title.W), l.Title.X, l.Title.Y, muInk)
+		title := clip(snap.Title, measure, l.Title.W-1)
+		put(title, l.Title.X, l.Title.Y, muInk)
+		put(title, l.Title.X+0.7, l.Title.Y, muInk) // the font has no bold: the line is drawn twice, a little apart
 		put(clip(snap.Artist, measure, l.Artist.W), l.Artist.X, l.Artist.Y, muMuted)
 		put(muClock(snap.Position(now)), l.TimeL.X, l.TimeL.Y, muMuted)
 		put(muClock(snap.Dur), l.TimeR.X+l.TimeR.W-measure(muClock(snap.Dur)), l.TimeR.Y, muMuted)
