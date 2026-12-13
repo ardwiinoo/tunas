@@ -91,7 +91,7 @@ func slowBlink(t float64) bool {
 // drawExpressiveFace.
 func expressive(f forms.Form) bool {
 	switch f {
-	case forms.Ngantuk, forms.Semangat, forms.Kaget, forms.Ngopi, forms.Diangkat:
+	case forms.Ngantuk, forms.Semangat, forms.Kaget, forms.Ngopi, forms.Diangkat, forms.Menari:
 		return true
 	}
 	return false
@@ -176,6 +176,15 @@ func drawExpressiveFace(c *Canvas, f forms.Form, cx, cy, sc, lw float32, t float
 		c.Stroke(&b, lw*1.2, ColFace)
 		m.Ellipse(cx, my+3*sc, 3.4*sc, 4.6*sc)
 		c.Fill(&m, ColFace)
+	case forms.Menari: // happy closed eyes and a soft smile
+		for _, sx := range []float32{-1, 1} {
+			p.MoveTo(cx+sx*ex-5.5*sc, cy+ey+1*sc)
+			p.QuadTo(cx+sx*ex, cy+ey-5*sc, cx+sx*ex+5.5*sc, cy+ey+1*sc)
+		}
+		c.Stroke(&p, lw*1.4, ColFace)
+		m.MoveTo(cx-7*sc, my-1*sc)
+		m.QuadTo(cx, my+7*sc, cx+7*sc, my-1*sc)
+		c.Stroke(&m, lw*1.3, ColFace)
 	case forms.Diangkat: // carried: round eyes looking down, a small round mouth
 		r := 5.5 * sc
 		p.Ellipse(cx-ex, cy+ey, r, r)
@@ -220,6 +229,8 @@ func expressiveLeaf(f forms.Form, t float64, still bool) float64 {
 		return math.Sin(t*45) * 0.05 * math.Max(0, 1-t/0.6)
 	case forms.Ngopi:
 		return 0.5 + math.Sin(t*1.1)*0.07
+	case forms.Menari: // the leaf swings with the body
+		return 0.5 + math.Sin(t*2.8)*0.3
 	case forms.Diangkat: // the leaf is blown up and flutters
 		return 0.15 + math.Sin(t*9)*0.2
 	}
@@ -246,6 +257,8 @@ func expressiveOffset(f forms.Form, t float64, still bool) (dx, dy float64) {
 		return math.Sin(t*0.6) * 1.2, -0.8 + math.Sin(t*0.9)*0.8 - 1.5*yawnAmount(t)
 	case forms.Ngopi:
 		return 0, -0.8 + math.Sin(t*1.4)*0.8
+	case forms.Menari: // a slow sway with a small hop on every beat
+		return math.Sin(t*2.8) * 4, -math.Abs(math.Sin(t*2.8)) * 3.5
 	case forms.Diangkat: // held up, swaying a little
 		return math.Sin(t*5) * 1.5, -4
 	}

@@ -252,3 +252,79 @@ func TestNewFormsShowNoBubbleOfTheirOwn(t *testing.T) {
 		}
 	}
 }
+
+// ---- the form menari (Fase 22): the character sways while music plays ----
+
+func TestMenariIsNotASettableForm(t *testing.T) {
+	if forms.Valid(forms.Menari) {
+		t.Fatal("menari can be set with /form")
+	}
+	for _, f := range forms.All {
+		if f == forms.Menari {
+			t.Fatal("menari is in All")
+		}
+	}
+}
+
+func TestMenariMovesAndLooksDifferent(t *testing.T) {
+	c := NewCanvas(WindowW, WindowH)
+	_, still := drawChar(forms.Biasa, Anim{T: 10, Still: true})
+	a := drawInto(c, forms.Menari, Anim{T: 0.3})
+	b := drawInto(c, forms.Menari, Anim{T: 1.4})
+	if a == b {
+		t.Fatal("the sway does not move")
+	}
+	if a == still || b == still {
+		t.Fatal("menari looks like biasa")
+	}
+	for _, tt := range []float64{0, 0.5, 1.1, 2.2, 4.4} { // inside the window at every moment
+		drawInto(c, forms.Menari, Anim{T: tt, Stage: StageFlowering})
+		last := (c.Img.Bounds().Dy() - 1) * c.Img.Stride
+		for x := 0; x < c.Img.Bounds().Dx(); x++ {
+			if c.Img.Pix[last+x*4+3] != 0 || c.Img.Pix[x*4+3] != 0 {
+				t.Fatalf("t=%v: drawn on the edge row", tt)
+			}
+		}
+	}
+}
+
+func TestPresenterDancesOnlyAtRestWithAnimations(t *testing.T) {
+	var p Presenter
+	p.Form = forms.Biasa
+	now := time.Now()
+	if p.Dancing() || p.Look(now).Form == forms.Menari {
+		t.Fatal("dancing without music")
+	}
+	p.SetMusic(true, now)
+	if !p.Dancing() || p.Look(now.Add(time.Second)).Form != forms.Menari || p.Look(now.Add(time.Second)).T < 0.99 {
+		t.Fatalf("not dancing: %+v", p.Look(now.Add(time.Second)))
+	}
+	p.NoAnimations = true
+	if p.Dancing() || p.Look(now).Form == forms.Menari {
+		t.Fatal("dancing with animations off")
+	}
+	p.NoAnimations = false
+	p.Form = forms.Tidur
+	if p.Dancing() {
+		t.Fatal("dancing over another form")
+	}
+	p.Form = forms.Biasa
+	p.SetMusic(false, now)
+	if p.Dancing() {
+		t.Fatal("still dancing after the music")
+	}
+}
+
+func TestDancingDrawsEveryTickAndRestsNeverWithoutMusic(t *testing.T) {
+	var p Presenter
+	p.Form = forms.Biasa
+	now := time.Now()
+	p.SetMusic(true, now)
+	if p.IdleFrameSkipped(now.Add(time.Hour), now.Add(-time.Hour), now.Add(-time.Hour), now.Add(time.Hour-time.Millisecond), false, false) {
+		t.Fatal("a dancing frame was skipped")
+	}
+	p.SetMusic(false, now)
+	if !p.IdleFrameSkipped(now.Add(time.Hour), now.Add(-time.Hour), now.Add(-time.Hour), now.Add(time.Hour-time.Millisecond), false, false) {
+		t.Fatal("a resting character is drawn at the tick rate")
+	}
+}

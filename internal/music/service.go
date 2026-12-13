@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +57,13 @@ type Service struct {
 	cmds      map[chan string]bool
 	stopIdle  chan struct{}
 	autoPlay  bool // play when the device is ready (the owner asked to continue)
+
+	cache    searchCache
+	results  []Track    // the last search, for "/musik 1"; memory only
+	np       NowPlaying // memory only
+	hasNP    bool
+	holdTil  time.Time // after a 429: no Web API call before this
+	lastTick time.Time
 }
 
 // New makes the service; nothing runs until Connect.
@@ -166,6 +174,7 @@ func (s *Service) Close() {
 	h, srv, stop := s.host, s.srv, s.stopIdle
 	s.host, s.srv, s.stopIdle, s.showing = nil, nil, nil, false
 	s.deviceID = ""
+	s.results, s.hasNP, s.np = nil, false, NowPlaying{} // nothing about songs is kept
 	s.mu.Unlock()
 	if stop != nil {
 		close(stop)
@@ -197,9 +206,22 @@ func (s *Service) idleLoop(stop chan struct{}) {
 	for {
 		select {
 		case <-t.C:
+			now := s.now()
 			s.mu.Lock()
-			due := closeDue(s.state, s.idleSince, s.now(), s.cfg.IdleClose)
+			woke := wokeUp(s.lastTick, now, 30*time.Second)
+			s.lastTick = now
+			if woke { // the laptop slept: the idle time did not run, and the device must be connected again
+				s.idleSince = now
+			}
+			due := closeDue(s.state, s.idleSince, now, s.cfg.IdleClose)
+			showing := s.showing
 			s.mu.Unlock()
+			if woke {
+				s.log.Info("music: woke from sleep, connecting the player again")
+				s.setState(Mulai, "")
+				s.startHost(showing)
+				continue
+			}
 			if due {
 				s.log.Info("music host closed: idle")
 				go s.Close()
@@ -433,6 +455,17 @@ func (s *Service) event(w http.ResponseWriter, r *http.Request) {
 	}
 	paused, _ := e.Data["paused"].(bool)
 	hasTrack, _ := e.Data["has_track"].(bool)
+	if e.Name == "state" { // the title and artist stay in memory for the bubble; they are not in safeFields
+		title, _ := e.Data["title"].(string)
+		artist, _ := e.Data["artist"].(string)
+		pos, _ := e.Data["position"].(float64)
+		dur, _ := e.Data["duration"].(float64)
+		s.mu.Lock()
+		s.hasNP = hasTrack
+		s.np = NowPlaying{Title: title, Artist: artist, Position: time.Duration(pos) * time.Millisecond,
+			Dur: time.Duration(dur) * time.Millisecond, Paused: paused, At: s.now()}
+		s.mu.Unlock()
+	}
 	msg, _ := e.Data["message"].(string)
 	s.mu.Lock()
 	cur, curCode := s.state, s.code
@@ -487,6 +520,12 @@ func (s *Service) cmdStream(w http.ResponseWriter, r *http.Request) {
 
 // call is one counted Web API call. The log gets the path and the status, never a query.
 func (s *Service) call(ctx context.Context, method, path string, q url.Values, body io.Reader) (int, []byte, error) {
+	s.mu.Lock()
+	held := s.now().Before(s.holdTil)
+	s.mu.Unlock()
+	if held {
+		return http.StatusTooManyRequests, nil, nil // not sent: Spotify asked us to wait
+	}
 	tok, err := s.auth.Token(ctx)
 	if err != nil {
 		return 0, nil, err
@@ -513,8 +552,226 @@ func (s *Service) call(ctx context.Context, method, path string, q url.Values, b
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	n := s.stats.add(resp.StatusCode, s.now())
+	if resp.StatusCode == http.StatusTooManyRequests { // hold: no new call until Retry-After has passed
+		wait := 30 * time.Second
+		if v, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && v > 0 {
+			wait = time.Duration(min(v, 3600)) * time.Second
+		}
+		s.mu.Lock()
+		s.holdTil = s.now().Add(wait)
+		s.mu.Unlock()
+	}
 	s.log.Info("music api", "endpoint", method+" "+path, "status", resp.StatusCode, "calls_last_hour", n)
 	return resp.StatusCode, b, nil
 }
 
 var _ = bufio.NewReader
+
+// ---- search, play, queue, and the /musik line ----
+
+// Search finds up to five tracks. It is cached for 60 s and paced (one call per 400 ms); a
+// text shorter than 3 characters is refused. The text is never logged.
+func (s *Service) Search(ctx context.Context, text string) ([]Track, string) {
+	q, ok := NormalizeQuery(text)
+	if !ok {
+		return nil, "Ketik minimal 3 huruf untuk mencari."
+	}
+	s.mu.Lock()
+	if r, hit := s.cache.get(q, s.now()); hit {
+		s.results = r
+		s.mu.Unlock()
+		return r, ""
+	}
+	wait := s.cache.wait(s.now())
+	s.mu.Unlock()
+	if wait > 0 {
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return nil, ""
+		}
+	}
+	s.mu.Lock()
+	s.cache.last = s.now()
+	s.mu.Unlock()
+	status, b, err := s.call(ctx, http.MethodGet, "/search", url.Values{"q": {q}, "type": {"track"}, "limit": {strconv.Itoa(maxResults)}}, nil)
+	if err != nil {
+		if isReauth(err) {
+			s.setState(Galat, ErrAuth)
+			return nil, Message(ErrAuth)
+		}
+		return nil, Message(ErrNetwork)
+	}
+	if code := StatusCode(status); code != "" {
+		return nil, Message(code)
+	}
+	var r struct {
+		Tracks struct {
+			Items []struct {
+				Name    string `json:"name"`
+				URI     string `json:"uri"`
+				Artists []struct {
+					Name string `json:"name"`
+				} `json:"artists"`
+			} `json:"items"`
+		} `json:"tracks"`
+	}
+	if json.Unmarshal(b, &r) != nil {
+		return nil, Message(ErrNetwork)
+	}
+	var out []Track
+	for _, it := range r.Tracks.Items {
+		if len(out) == maxResults {
+			break
+		}
+		a := ""
+		if len(it.Artists) > 0 {
+			a = it.Artists[0].Name
+		}
+		out = append(out, Track{Title: it.Name, Artist: a, URI: it.URI})
+	}
+	s.mu.Lock()
+	s.cache.put(q, out, s.now())
+	s.results = out
+	s.mu.Unlock()
+	return out, ""
+}
+
+func (s *Service) device() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deviceID, s.deviceID != "" && (s.state == Siap || s.state == Memutar || s.state == Jeda)
+}
+
+// Play plays one track on Tunas. Returns the message for the owner ("" = done).
+func (s *Service) Play(ctx context.Context, uri string) string {
+	id, ok := s.device()
+	if !ok {
+		return Message(ErrNoDevice)
+	}
+	status, _, err := s.call(ctx, http.MethodPut, "/me/player/play", url.Values{"device_id": {id}}, strings.NewReader(fmt.Sprintf(`{"uris":[%q]}`, uri)))
+	return s.reply(status, err)
+}
+
+// Queue adds one track to the queue of Tunas.
+func (s *Service) Queue(ctx context.Context, uri string) string {
+	id, ok := s.device()
+	if !ok {
+		return Message(ErrNoDevice)
+	}
+	status, _, err := s.call(ctx, http.MethodPost, "/me/player/queue", url.Values{"uri": {uri}, "device_id": {id}}, nil)
+	return s.reply(status, err)
+}
+
+func (s *Service) reply(status int, err error) string {
+	if err != nil {
+		if isReauth(err) {
+			s.setState(Galat, ErrAuth)
+			return Message(ErrAuth)
+		}
+		return Message(ErrNetwork)
+	}
+	if code := StatusCode(status); code != "" {
+		return Message(code)
+	}
+	return ""
+}
+
+// Playing says that a song is playing now (for the character).
+func (s *Service) Playing() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state == Memutar
+}
+
+// Command runs a line of /musik and returns the text for the bubble.
+func (s *Service) Command(ctx context.Context, args string) string {
+	c := ParseCommand(args)
+	pick := func() (Track, string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		n := max(c.N, 1)
+		if len(s.results) == 0 {
+			return Track{}, "Cari dulu: /musik <kata>."
+		}
+		if n > len(s.results) {
+			return Track{}, fmt.Sprintf("Pilih 1 sampai %d.", len(s.results))
+		}
+		return s.results[n-1], ""
+	}
+	switch c.Kind {
+	case KHelp:
+		return Help
+	case KNow:
+		s.mu.Lock()
+		np, has, st := s.np, s.hasNP, s.state
+		s.mu.Unlock()
+		switch {
+		case has && (st == Memutar || st == Jeda):
+			return np.Format(s.now())
+		case st == Mati:
+			return "Musik mati. Ketik /musik sambung, atau cari: /musik <kata>."
+		case st == Mulai:
+			return "Musik sedang menyambung. Tunggu sebentar."
+		case st == Galat:
+			return Message(s.Status().Code)
+		}
+		return "Tunas siap. Cari lagu: /musik <kata>. " + "Ketik /musik bantuan untuk daftar perintah."
+	case KSearch:
+		if _, ok := s.device(); !ok {
+			s.Connect(false)
+			return "Menyambung ke Spotify dulu. Ulangi pencarian sebentar lagi."
+		}
+		rs, msg := s.Search(ctx, c.Text)
+		switch {
+		case msg != "":
+			return msg
+		case len(rs) == 0:
+			return "Tidak ada hasil."
+		}
+		return FormatResults(rs)
+	case KPlay:
+		tr, msg := pick()
+		if msg != "" {
+			return msg
+		}
+		if m := s.Play(ctx, tr.URI); m != "" {
+			return m
+		}
+		return "Memutar: " + tr.Title + " - " + tr.Artist
+	case KQueue:
+		tr, msg := pick()
+		if msg != "" {
+			return msg
+		}
+		if m := s.Queue(ctx, tr.URI); m != "" {
+			return m
+		}
+		return "Ditambah ke antrean: " + tr.Title
+	case KPause:
+		s.send(map[string]any{"cmd": "pause"})
+		return "Dijeda."
+	case KResume:
+		s.send(map[string]any{"cmd": "resume"})
+		return "Dilanjutkan."
+	case KNext:
+		s.Next()
+		return "Berikutnya."
+	case KPrev:
+		s.Previous()
+		return "Sebelumnya."
+	case KVolume:
+		s.SetVolume(float64(c.N) / 100)
+		return fmt.Sprintf("Volume %d%%.", c.N)
+	case KConnect:
+		s.Connect(false)
+		return "Menyambung ke Spotify…"
+	case KContinue:
+		s.Continue(ctx)
+		return "Memindahkan musikmu ke Tunas…"
+	case KClose:
+		go s.Close()
+		return "Pemutar ditutup."
+	}
+	return Help
+}

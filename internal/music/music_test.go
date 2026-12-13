@@ -81,6 +81,7 @@ type fakeHost struct{ started, stopped int }
 
 func (f *fakeHost) Start(string, bool) error { f.started++; return nil }
 func (f *fakeHost) Stop()                    { f.stopped++ }
+func (f *fakeHost) Dir() string              { return "" }
 
 type fakeProt struct{}
 
@@ -349,7 +350,241 @@ func TestNoForbiddenWays(t *testing.T) {
 		}
 	}
 	html, _ := os.ReadFile("page.html")
-	if strings.Contains(string(html), "current_track.name") || strings.Contains(string(html), "artists") {
-		t.Error("the page reads a title or an artist")
+	for _, bad := range []string{"localStorage", "sessionStorage", "console.log", "indexedDB", "document.cookie"} {
+		if strings.Contains(string(html), bad) {
+			t.Errorf("the page keeps or prints data: %s", bad)
+		}
+	}
+}
+
+// ---- search, commands, the bubble ----
+
+func TestParseCommand(t *testing.T) {
+	cases := []struct {
+		in   string
+		want Cmd
+	}{
+		{"", Cmd{Kind: KNow}},
+		{"kopi senja", Cmd{Kind: KSearch, Text: "kopi senja"}},
+		{"3", Cmd{Kind: KPlay, N: 3}},
+		{"putar 2", Cmd{Kind: KPlay, N: 2}},
+		{"putar", Cmd{Kind: KPlay}},
+		{"antre 4", Cmd{Kind: KQueue, N: 4}},
+		{"jeda", Cmd{Kind: KPause}},
+		{"lanjut", Cmd{Kind: KResume}},
+		{"lanjut tidur", Cmd{Kind: KSearch, Text: "lanjut tidur"}},
+		{"berikutnya", Cmd{Kind: KNext}},
+		{"sebelumnya", Cmd{Kind: KPrev}},
+		{"volume 40", Cmd{Kind: KVolume, N: 40}},
+		{"volume 400", Cmd{Kind: KVolume, N: 100}},
+		{"vol abc", Cmd{Kind: KSearch, Text: "vol abc"}},
+		{"tutup", Cmd{Kind: KClose}},
+		{"pindah", Cmd{Kind: KContinue}},
+		{"bantuan", Cmd{Kind: KHelp}},
+	}
+	for _, c := range cases {
+		if got := ParseCommand(c.in); got != c.want {
+			t.Errorf("%q: got %+v, want %+v", c.in, got, c.want)
+		}
+	}
+}
+
+func TestQueryRules(t *testing.T) {
+	if _, ok := NormalizeQuery("ab"); ok {
+		t.Fatal("two letters are enough?")
+	}
+	a, _ := NormalizeQuery("  Kopi   SENJA ")
+	if a != "kopi senja" {
+		t.Fatal(a)
+	}
+}
+
+func TestSearchCacheAndPace(t *testing.T) {
+	var c searchCache
+	now := t0
+	if _, ok := c.get("kopi", now); ok {
+		t.Fatal("empty cache hit")
+	}
+	c.put("kopi", []Track{{Title: "x"}}, now)
+	if r, ok := c.get("kopi", now.Add(59*time.Second)); !ok || len(r) != 1 {
+		t.Fatal("cache miss inside 60 s")
+	}
+	if _, ok := c.get("kopi", now.Add(60*time.Second)); ok {
+		t.Fatal("cache hit after 60 s")
+	}
+	c.last = now
+	if w := c.wait(now.Add(100 * time.Millisecond)); w != 300*time.Millisecond {
+		t.Fatalf("wait %v", w)
+	}
+	if c.wait(now.Add(400*time.Millisecond)) != 0 {
+		t.Fatal("waits after the pause")
+	}
+}
+
+func searchServer(t *testing.T, calls *int, status int, body string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*calls++
+		if r.URL.Path == "/search" && (r.URL.Query().Get("limit") != "5" || r.URL.Query().Get("type") != "track") {
+			t.Errorf("query: %s", r.URL.RawQuery)
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+}
+
+const searchBody = `{"tracks":{"items":[
+ {"name":"Satu","uri":"spotify:track:1","artists":[{"name":"A"}]},
+ {"name":"Dua","uri":"spotify:track:2","artists":[{"name":"B"}]},
+ {"name":"Tiga","uri":"spotify:track:3","artists":[]},
+ {"name":"Empat","uri":"spotify:track:4","artists":[{"name":"D"}]},
+ {"name":"Lima","uri":"spotify:track:5","artists":[{"name":"E"}]},
+ {"name":"Enam","uri":"spotify:track:6","artists":[{"name":"F"}]}]}}`
+
+func TestSearchGivesFiveAtMostAndUsesTheCache(t *testing.T) {
+	var calls int
+	ts := searchServer(t, &calls, 200, searchBody)
+	defer ts.Close()
+	s, logs, _, _ := newSvc(t)
+	s.api = ts.URL
+	s.auth.tok = tokens{Access: "TOK", Refresh: "R", Expires: time.Now().Add(time.Hour)}
+	rs, msg := s.Search(context.Background(), "Kopi  Senja")
+	if msg != "" || len(rs) != 5 || rs[0].URI != "spotify:track:1" {
+		t.Fatalf("%v %q", rs, msg)
+	}
+	if rs2, _ := s.Search(context.Background(), "kopi senja"); len(rs2) != 5 || calls != 1 {
+		t.Fatalf("the second search was not served from the cache (%d calls)", calls)
+	}
+	if _, msg := s.Search(context.Background(), "ab"); !strings.Contains(msg, "3 huruf") || calls != 1 {
+		t.Fatalf("short query: %q, calls %d", msg, calls)
+	}
+	out := logs.String()
+	for _, bad := range []string{"kopi", "Kopi", "Satu", "Dua"} {
+		if strings.Contains(out, bad) {
+			t.Fatalf("the log has %q:\n%s", bad, out)
+		}
+	}
+}
+
+func TestA429HoldsTheNextCalls(t *testing.T) {
+	var calls int
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Retry-After", "120")
+		w.WriteHeader(429)
+	}))
+	defer ts.Close()
+	s, _, _, _ := newSvc(t)
+	s.api = ts.URL
+	s.auth.tok = tokens{Access: "TOK", Refresh: "R", Expires: time.Now().Add(time.Hour)}
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	if _, msg := s.Search(context.Background(), "kopi senja"); !strings.Contains(msg, "Kuota") {
+		t.Fatalf("%q", msg)
+	}
+	now = now.Add(20 * time.Second)
+	if _, msg := s.Search(context.Background(), "jazz malam"); !strings.Contains(msg, "Kuota") || calls != 1 {
+		t.Fatalf("a call went out during the hold (%d calls) %q", calls, msg)
+	}
+	now = now.Add(2 * time.Minute)
+	s.Search(context.Background(), "jazz malam")
+	if calls != 2 {
+		t.Fatalf("no call after the hold: %d", calls)
+	}
+}
+
+func TestCommandFlowSearchPlayQueue(t *testing.T) {
+	var paths []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		if r.URL.Path == "/search" {
+			_, _ = w.Write([]byte(searchBody))
+			return
+		}
+		if r.URL.Query().Get("device_id") != "dev1" {
+			t.Errorf("device: %s", r.URL.RawQuery)
+		}
+		w.WriteHeader(204)
+	}))
+	defer ts.Close()
+	s, _, _, _ := newSvc(t)
+	s.api = ts.URL
+	s.auth.tok = tokens{Access: "TOK", Refresh: "R", Expires: time.Now().Add(time.Hour)}
+	s.state, s.deviceID = Siap, "dev1"
+	ctx := context.Background()
+	if out := s.Command(ctx, "3"); !strings.Contains(out, "Cari dulu") {
+		t.Fatalf("play before a search: %q", out)
+	}
+	out := s.Command(ctx, "kopi senja")
+	if !strings.HasPrefix(out, "1. Satu - A\n2. Dua - B") || strings.Contains(out, "Enam") {
+		t.Fatalf("%q", out)
+	}
+	if out := s.Command(ctx, "2"); out != "Memutar: Dua - B" {
+		t.Fatalf("%q", out)
+	}
+	if out := s.Command(ctx, "antre 4"); !strings.Contains(out, "Empat") {
+		t.Fatalf("%q", out)
+	}
+	if out := s.Command(ctx, "putar 9"); !strings.Contains(out, "Pilih 1 sampai 5") {
+		t.Fatalf("%q", out)
+	}
+	if strings.Join(paths, ",") != "GET /search,PUT /me/player/play,POST /me/player/queue" {
+		t.Fatalf("%v", paths)
+	}
+	if s.Status().APICalls != 3 {
+		t.Fatalf("%d calls counted", s.Status().APICalls)
+	}
+}
+
+func TestPlayWithoutADeviceAndMappedErrors(t *testing.T) {
+	s, _, _, _ := newSvc(t)
+	if m := s.Play(context.Background(), "spotify:track:1"); !strings.Contains(m, "belum siap") {
+		t.Fatalf("%q", m)
+	}
+	for status, code := range map[int]string{200: "", 204: "", 401: ErrAuth, 403: ErrNoPremium, 404: ErrNoDevice, 429: ErrQuota, 500: ErrNetwork} {
+		if got := StatusCode(status); got != code {
+			t.Errorf("%d: %q want %q", status, got, code)
+		}
+	}
+}
+
+func TestNowPlayingBubbleHoldsTheTitleOnlyInMemory(t *testing.T) {
+	s, logs, _, _ := newSvc(t)
+	s.state = Siap
+	post(s, "state", map[string]any{"paused": false, "has_track": true, "position": 83000, "duration": 225000, "title": "Lagu Rahasia", "artist": "Penyanyi"})
+	out := s.Command(context.Background(), "")
+	if !strings.Contains(out, "Lagu Rahasia - Penyanyi") || !strings.Contains(out, "1:23/3:45") {
+		t.Fatalf("%q", out)
+	}
+	if strings.Contains(logs.String(), "Rahasia") || strings.Contains(logs.String(), "Penyanyi") {
+		t.Fatal("the title is in the log")
+	}
+	post(s, "state", map[string]any{"paused": true, "has_track": true, "position": 90000, "duration": 225000, "title": "Lagu Rahasia", "artist": "Penyanyi"})
+	if !strings.HasSuffix(s.Command(context.Background(), ""), "(jeda)") {
+		t.Fatal("paused is not shown")
+	}
+	s.Close()
+	if s.hasNP || s.np.Title != "" || len(s.results) != 0 {
+		t.Fatal("song data kept after close")
+	}
+}
+
+func TestProgressBarMovesWhilePlaying(t *testing.T) {
+	n := NowPlaying{Title: "x", Artist: "y", Position: 0, Dur: 120 * time.Second, At: t0}
+	if !strings.Contains(n.Format(t0), "[------------] 0:00/2:00") || !strings.Contains(n.Format(t0.Add(60*time.Second)), "[======------] 1:00/2:00") {
+		t.Fatalf("%s | %s", n.Format(t0), n.Format(t0.Add(60*time.Second)))
+	}
+	n.Paused = true
+	if !strings.Contains(n.Format(t0.Add(60*time.Second)), "0:00/2:00") {
+		t.Fatal("moves while paused")
+	}
+}
+
+func TestWokeUpIsADelayedTimer(t *testing.T) {
+	every := 30 * time.Second
+	if wokeUp(time.Time{}, t0, every) || wokeUp(t0, t0.Add(31*time.Second), every) || wokeUp(t0, t0.Add(90*time.Second), every) {
+		t.Fatal("false alarm")
+	}
+	if !wokeUp(t0, t0.Add(10*time.Minute), every) {
+		t.Fatal("a 10 minute gap is a sleep")
 	}
 }

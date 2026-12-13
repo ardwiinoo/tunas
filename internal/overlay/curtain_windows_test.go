@@ -45,12 +45,12 @@ func TestRealDesktopDefaultsFindWhatsAppWhenItRuns(t *testing.T) {
 	// the process may be absent: then there is nothing to prove
 	var running bool
 	for _, w := range ws.Windows() {
-		if w.Exe == "WhatsApp.Root.exe" || w.Exe == "WhatsApp.exe" {
-			running = true
+		if (w.Exe == "WhatsApp.Root.exe" || w.Exe == "WhatsApp.exe") && w.Visible && !w.Iconic && !w.Cloaked && !w.Owned && !w.Tool {
+			running = true // a minimized window is 160x28 px: it is not a target and proves nothing
 		}
 	}
 	if !running {
-		t.Skip("WhatsApp Desktop is not running here")
+		t.Skip("WhatsApp Desktop has no open window here")
 	}
 	if len(found) == 0 {
 		t.Fatal("WhatsApp is running but the default settings match none of its windows")

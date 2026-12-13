@@ -1,6 +1,7 @@
 package overlay
 
 import (
+	"context"
 	"image/color"
 
 	"github.com/ardwiinoo/tunas/internal/agent"
@@ -138,6 +139,7 @@ const (
 	CmdPrivLookNoir
 	CmdPrivCalibrate
 	CmdMusicConnect
+	CmdMusicSearch
 	CmdMusicContinue
 	CmdMusicToggle
 	CmdMusicNext
@@ -180,7 +182,9 @@ type MusicMenu struct {
 // MusicControl is the player the overlay drives (the agent gives it; tests use a fake).
 type MusicControl interface {
 	Menu() MusicMenu
-	Do(cmd int) // one of the CmdMusic* commands
+	Do(cmd int)                                    // one of the CmdMusic* commands
+	Playing() bool                                 // a song plays now (the character sways)
+	Slash(ctx context.Context, args string) string // a line of /musik; the text for the bubble
 }
 
 // PrivacyAppItem is one app of the list.

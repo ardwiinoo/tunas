@@ -13,6 +13,7 @@ import (
 type host interface {
 	Start(pageURL string, show bool) error
 	Stop()
+	Dir() string // the profile directory of this run (for the memory count)
 }
 
 type edgeHost struct {
@@ -31,6 +32,8 @@ func findEdge() (string, error) {
 	}
 	return "", fmt.Errorf("msedge.exe not found")
 }
+
+func (h *edgeHost) Dir() string { return h.dir }
 
 func (h *edgeHost) Start(pageURL string, show bool) error {
 	exe, err := findEdge()

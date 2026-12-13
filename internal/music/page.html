@@ -46,7 +46,10 @@ window.onSpotifyWebPlaybackSDKReady = () => {
   player.addListener("autoplay_failed", () => report("autoplay_failed", {ms: ms()}));
   player.addListener("player_state_changed", (s) => {
     // flags and numbers only; s.track_window holds titles and is never sent
-    report("state", s ? {paused: s.paused, position: s.position, duration: s.duration, has_track: !!s.track_window.current_track, loading: s.loading} : {null: true});
+    // the song and artist go to the program in memory for the bubble; the program never logs them
+    const cur = s && s.track_window.current_track;
+    report("state", s ? {paused: s.paused, position: s.position, duration: s.duration, has_track: !!cur, loading: s.loading,
+      title: cur ? cur.name : "", artist: cur && cur.artists.length ? cur.artists[0].name : ""} : {null: true});
   });
   const tConnect = performance.now();
   let done = false;
@@ -63,6 +66,8 @@ es.onmessage = async (m) => {
   if (!player) return;
   switch (c.cmd) {
     case "toggle": await player.togglePlay(); break;
+    case "pause": await player.pause(); break;
+    case "resume": await player.resume(); break;
     case "next": await player.nextTrack(); break;
     case "prev": await player.previousTrack(); break;
     case "vol": await player.setVolume(c.value); break;

@@ -21,8 +21,16 @@ func newMusic(cfg config.AgentSpotify, say func(string), log *slog.Logger) (*mus
 	st := secret.Store{Path: filepath.Join(appDir("APPDATA", os.UserConfigDir), "spotify.bin"), P: secret.Default()}
 	svc := music.New(music.Config{ClientID: cfg.ClientID, IdleClose: time.Duration(cfg.IdleCloseMin) * time.Minute}, music.NewAuth(cfg.ClientID, st), log)
 	svc.Notify = say
+	musicStatus = func(ctx context.Context) string { return svc.StatusLine(ctx) }
 	return svc, musicControl{svc}
 }
+
+// musicStatus is the line the Spotify player adds to /status; nil when there is no player.
+var musicStatus func(context.Context) string
+
+func (m musicControl) Playing() bool { return m.s.Playing() }
+
+func (m musicControl) Slash(ctx context.Context, args string) string { return m.s.Command(ctx, args) }
 
 func (m musicControl) Menu() overlay.MusicMenu {
 	st := m.s.Status()
@@ -41,8 +49,10 @@ func (m musicControl) Menu() overlay.MusicMenu {
 func (m musicControl) Do(cmd int) {
 	switch cmd {
 	case overlay.CmdMusicConnect:
-		m.s.Close() // from an error: start clean
-		m.s.Connect(false)
+		go func() { // closing the old window takes a moment: not on the UI thread
+			m.s.Close() // from an error: start clean
+			m.s.Connect(false)
+		}()
 	case overlay.CmdMusicContinue:
 		go m.s.Continue(context.Background())
 	case overlay.CmdMusicToggle:
@@ -52,7 +62,8 @@ func (m musicControl) Do(cmd int) {
 	case overlay.CmdMusicPrev:
 		m.s.Previous()
 	case overlay.CmdMusicWindow:
-		m.s.Show(!m.s.Status().WindowOn)
+		on := !m.s.Status().WindowOn
+		go m.s.Show(on)
 	case overlay.CmdMusicClose:
 		go m.s.Close()
 	}

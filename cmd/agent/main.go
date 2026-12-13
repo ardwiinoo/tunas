@@ -421,7 +421,13 @@ func (h *host) AnswerPrompt(ctx context.Context, id int64, action string) error 
 
 func (h *host) MuteWorklog(ctx context.Context) error { return h.client.MuteWorklog(ctx) }
 
-func (h *host) StatusReport(ctx context.Context) string { return h.a.StatusReport(ctx, h.client) }
+func (h *host) StatusReport(ctx context.Context) string {
+	r := h.a.StatusReport(ctx, h.client)
+	if musicStatus != nil { // the Spotify player: calls per hour and the memory of its window
+		r += "\n" + musicStatus(ctx)
+	}
+	return r
+}
 
 func (h *host) Status() string { return h.a.StatusLine(time.Now()) }
 

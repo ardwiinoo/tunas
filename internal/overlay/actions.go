@@ -181,6 +181,7 @@ func musicItems(m MusicMenu) []MenuItem {
 	items := []MenuItem{
 		{Text: m.Status, Grayed: true},
 		{ID: CmdMusicConnect, Text: connect, Grayed: m.Running && !m.NeedLogin},
+		{ID: CmdMusicSearch, Text: "Cari lagu…"},
 		{ID: CmdMusicContinue, Text: "Lanjutkan musik di Tunas", Grayed: !m.Ready},
 		{Sep: true},
 		{ID: CmdMusicToggle, Text: "Putar / jeda", Grayed: !m.Ready},

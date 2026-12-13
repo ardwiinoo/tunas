@@ -125,6 +125,8 @@ type Presenter struct {
 	dragging bool // the grip is being dragged: the bubble does not expire
 
 	lifted    bool // the character is being carried (Fase 19)
+	music     bool // music plays: the character sways (Fase 22)
+	musicAt   time.Time
 	liftedAt  time.Time
 	droppedAt time.Time // when it was put down (the bounce)
 
@@ -879,6 +881,18 @@ func (p *Presenter) Drop(now time.Time) {
 	}
 }
 
+// SetMusic says that music plays: the character sways (form menari) while it is at rest. Not with
+// animations off.
+func (p *Presenter) SetMusic(on bool, now time.Time) {
+	if on && !p.music {
+		p.musicAt = now
+	}
+	p.music = on
+}
+
+// Dancing says that the character shows the form menari now.
+func (p *Presenter) Dancing() bool { return p.music && !p.NoAnimations && p.Form == forms.Biasa }
+
 // Lifted reports whether the character is being carried.
 func (p *Presenter) Lifted() bool { return p.lifted }
 
@@ -922,6 +936,9 @@ func (p *Presenter) lookNow(now time.Time) Look {
 		if p.Speaking(now) {
 			return p.speakLook(now)
 		}
+	}
+	if p.Dancing() {
+		return Look{Form: forms.Menari, T: now.Sub(p.musicAt).Seconds()}
 	}
 	return Look{Form: p.Form}
 }
