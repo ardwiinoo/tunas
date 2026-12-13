@@ -82,19 +82,40 @@ func (realAudio) each(f func(pid uint32, ctl com) error) error {
 		return fmt.Errorf("device enumerator: 0x%x", hr)
 	}
 	defer enum.release()
-	var dev com
-	if hr := enum.call(4, 0, 1, uintptr(unsafe.Pointer(&dev.p))); hr != 0 { // eRender, eMultimedia
-		return fmt.Errorf("no default output device: 0x%x", hr)
+	// Every active output device, not only the default one: the browser may play on another device than the
+	// "multimedia" default (headset, HDMI, a different role), and a reader that looks at one device would call
+	// that "silent" while the sound is out.
+	var devs com
+	if hr := enum.call(3, 0, 1, uintptr(unsafe.Pointer(&devs.p))); hr != 0 { // EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
+		return fmt.Errorf("no output devices: 0x%x", hr)
 	}
-	defer dev.release()
+	defer devs.release()
+	var nd uint32
+	devs.call(3, uintptr(unsafe.Pointer(&nd)))
+	for d := uint32(0); d < nd; d++ {
+		var dev com
+		if hr := devs.call(4, uintptr(d), uintptr(unsafe.Pointer(&dev.p))); hr != 0 {
+			continue
+		}
+		err := eachSession(dev, f)
+		dev.release()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// eachSession runs f for every session of one output device.
+func eachSession(dev com, f func(pid uint32, ctl com) error) error {
 	var mgr com
 	if hr := dev.call(3, uintptr(unsafe.Pointer(&iidIAudioSessionManager2)), 0x17, 0, uintptr(unsafe.Pointer(&mgr.p))); hr != 0 {
-		return fmt.Errorf("session manager: 0x%x", hr)
+		return nil // a device without sessions
 	}
 	defer mgr.release()
 	var list com
 	if hr := mgr.call(5, uintptr(unsafe.Pointer(&list.p))); hr != 0 {
-		return fmt.Errorf("session list: 0x%x", hr)
+		return nil
 	}
 	defer list.release()
 	var n int32

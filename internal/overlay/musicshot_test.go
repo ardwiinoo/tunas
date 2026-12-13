@@ -35,3 +35,43 @@ func TestMusicCardScreenshot(t *testing.T) {
 		out.Close()
 	}
 }
+
+// TestNoticeCardScreenshot writes the two notice boxes (set TUNAS_SHOT=dir).
+func TestNoticeCardScreenshot(t *testing.T) {
+	dir := os.Getenv("TUNAS_SHOT")
+	if dir == "" {
+		t.Skip("set TUNAS_SHOT=<dir> to write PNG files")
+	}
+	f, _ := NewFace(testFontPx)
+	for name, snap := range map[string]MusicSnap{"taken": {Taken: true}, "silent": {Silent: true, GaveUp: true}} {
+		w, h := MusicNeed()
+		cv := NewCanvas(w, h)
+		card := NewMusicCard()
+		snap.Conn, snap.Volume = music.ConnLine(music.Status{State: music.Memutar}), 60
+		card.Update(snap)
+		DrawMusic(cv, card, nil, f, Measurer(f), 1, time.Unix(100, 0))
+		out, _ := os.Create(dir + "/notice-" + name + ".png")
+		_ = png.Encode(out, cv.Img)
+		out.Close()
+	}
+}
+
+// The words of a notice are wrapped, not cut: they must fit the box in two lines.
+func TestNoticeWordsFitTheBoxInTwoLines(t *testing.T) {
+	f, _ := NewFace(testFontPx)
+	m := Measurer(f)
+	l := NewMusicCard().Layout()
+	for _, body := range []string{muTxtTaken1 + " " + muTxtTaken2, muTxtSilentHint} {
+		if n := len(Wrap(body, l.Alert.W-24, m)); n > 2 {
+			t.Errorf("%q needs %d lines", body, n)
+		}
+	}
+	for _, head := range []string{muTxtTakenHead, muTxtSilent} {
+		if m(head) > l.NoticeBtn.X-l.Alert.X-40 {
+			t.Errorf("%q is too wide beside the button", head)
+		}
+	}
+	if m(muTxtReclaim) > l.NoticeBtn.W-10 || m(muTxtReconnect) > l.NoticeBtn.W-10 {
+		t.Error("a button label would be cut")
+	}
+}

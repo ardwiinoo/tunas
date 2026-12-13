@@ -26,6 +26,7 @@ const (
 	muTxtTaken2      = music.TakenOverCard2
 	muTxtReclaim     = "Ambil alih kembali"
 	muTxtSilent      = "Senyap"
+	muTxtTakenHead   = "Diambil alih"
 	muTxtSilentHint  = "Cek perangkat keluaran dan mixer volume Windows."
 	muTxtReconnect   = "Sambungkan ulang"
 	muTxtBusy        = "…"
@@ -184,29 +185,44 @@ func DrawMusic(c *Canvas, card *MusicCard, cover *ImageCard, face font.Face, mea
 	}
 
 	// the song: cover, title once, artist once, the bar, its times
+	notice := snap.Taken || snap.Silent
 	cx, cy, cw, chh := at(l.Cover)
-	if cover != nil && cover.Pix != nil && cover.Scale == s {
+	switch {
+	case notice: // a box instead of the cover: nothing is cut with "…", the words are wrapped
+	case cover != nil && cover.Pix != nil && cover.Scale == s:
 		blit(c.Img, cover.Pix, int(math.Round(float64(cx))), int(math.Round(float64(cy))))
-	} else {
+	default:
 		sq := roundRectPath(cx, cy, cw, chh, f(8))
 		c.Fill(sq, muTrack)
 		iconNote(c, cx, cy, cw, chh, s, muAccnt)
 	}
 	switch {
-	case snap.Taken: // another device plays: say so with a picture and words, and offer the way back
-		x, y, w, h = at(Rect{X: l.Title.X, Y: l.Title.Y + 2, W: 18, H: 18})
-		iconOtherDevice(c, x, y, w, h, s, muAccnt)
-		put(clip(muTxtTaken1, measure, l.Title.W-24), l.Title.X+24, l.Title.Y, muInk)
-		put(clip(muTxtTaken2, measure, l.Title.W), l.Artist.X, l.Artist.Y, muMuted)
-		button(c, face, measure, s, l.NoticeBtn, muTxtReclaim)
-	case snap.Silent:
-		x, y, w, h = at(Rect{X: l.Title.X, Y: l.Title.Y + 2, W: 18, H: 18})
-		iconSilent(c, x, y, w, h, s, muAccnt)
-		put(muTxtSilent, l.Title.X+24, l.Title.Y, muInk)
-		put(muTxtSilent, l.Title.X+24.7, l.Title.Y, muInk)
-		put(clip(muTxtSilentHint, measure, l.Title.W), l.Artist.X, l.Artist.Y, muMuted)
-		if snap.GaveUp {
-			button(c, face, measure, s, l.NoticeBtn, muTxtReconnect)
+	case notice:
+		ax, ay, aw, ah := at(l.Alert)
+		box := roundRectPath(ax, ay, aw, ah, f(8))
+		c.Fill(box, muSel)
+		c.Stroke(box, f(1.5), muAccnt)
+		head, body, btn := muTxtSilent, muTxtSilentHint, ""
+		if snap.Taken {
+			head, body, btn = muTxtTakenHead, muTxtTaken1+" "+muTxtTaken2, muTxtReclaim
+		} else if snap.GaveUp {
+			btn = muTxtReconnect
+		}
+		x, y, w, h = at(Rect{X: l.Alert.X + 10, Y: l.Alert.Y + 8, W: 18, H: 18})
+		if snap.Taken {
+			iconOtherDevice(c, x, y, w, h, s, muAccnt)
+		} else {
+			iconSilent(c, x, y, w, h, s, muAccnt)
+		}
+		put(head, l.Alert.X+34, l.Alert.Y+6, muInk)
+		put(head, l.Alert.X+34.7, l.Alert.Y+6, muInk)
+		for i, ln := range Wrap(body, l.Alert.W-24, measure) {
+			if i < 2 {
+				put(ln, l.Alert.X+12, l.Alert.Y+28+float64(i)*20, muInk)
+			}
+		}
+		if btn != "" {
+			button(c, face, measure, s, l.NoticeBtn, btn)
 		}
 	case snap.HasTrack:
 		title := clip(snap.Title, measure, l.Title.W-1)
