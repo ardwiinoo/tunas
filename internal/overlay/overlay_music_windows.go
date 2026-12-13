@@ -60,6 +60,7 @@ func (o *Overlay) openMusic(now time.Time) {
 	o.p.Dismiss(now)
 	o.jokeImg.Close()
 	o.mc = NewMusicCard()
+	MusicFrames.Reset()
 	o.mcQueue, o.mcNote, o.mcCover, o.mcCoverURL = nil, "", nil, ""
 	o.mcSig, o.mcTickAt, o.mcQueueAt = "", time.Time{}, time.Time{}
 	o.mc.Update(o.Music.Snapshot())
@@ -228,8 +229,16 @@ func (o *Overlay) tickMusic(now time.Time) {
 func (o *Overlay) drawMusic(now time.Time) {
 	o.mc.OX = (float64(o.winW) - MuW) / 2
 	o.mc.OY = float64(o.winH) - MuH - muMargin
+	t0 := time.Now()
 	DrawMusic(o.canvas, o.mc, o.mcCover, o.face, o.measure, o.scale, now)
+	t1 := time.Now()
 	o.present()
+	t2 := time.Now()
+	part := "draw"
+	if t2.Sub(t1) > t1.Sub(t0) {
+		part = "present"
+	}
+	MusicFrames.Add(part, t2.Sub(t0))
 }
 
 // musicChar is a typed character with the card up.

@@ -28,7 +28,14 @@ func newMusic(cfg *config.Agent, a *agent.Agent, ov *overlay.Overlay, log *slog.
 	st := secret.Store{Path: filepath.Join(appDir("APPDATA", os.UserConfigDir), "spotify.bin"), P: secret.Default()}
 	svc := music.New(music.Config{ClientID: cfg.Spotify.ClientID, IdleClose: time.Duration(cfg.Spotify.IdleCloseMin) * time.Minute}, music.NewAuth(cfg.Spotify.ClientID, st), log)
 	svc.Notify = func(t string) { ov.Say(t, 9*time.Second) }
-	musicStatus = func(ctx context.Context) string { return svc.StatusLine(ctx) }
+	overlay.MusicFrames.OnSlow = func(part string, ms int) { log.Info("music card slow frame", "part", part, "ms", ms) } // no text of the card
+	musicStatus = func(ctx context.Context) string {
+		line := svc.StatusLine(ctx)
+		if f := overlay.MusicFrames.StatusText(); f != "" {
+			line += "\n" + f
+		}
+		return line
+	}
 	m := &musicControl{s: svc, ov: ov, a: a, cfg: cfg.Music}
 	svc.OnTrack = m.onTrack
 	return svc, m
