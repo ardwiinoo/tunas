@@ -109,6 +109,14 @@ func TestEdgeArgsUseTheOwnProfile(t *testing.T) {
 			t.Errorf("missing %q in %v", want, args)
 		}
 	}
+	for _, want := range []string{"--disable-extensions", "--disable-sync", "--renderer-process-limit=1"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("memory flag %q missing", want)
+		}
+	}
+	if strings.Contains(joined, "--disable-component-update") {
+		t.Error("--disable-component-update stops the Widevine module")
+	}
 	if strings.Contains(joined, `\Microsoft\Edge\User Data`) {
 		t.Error("the profile of the owner's Edge")
 	}

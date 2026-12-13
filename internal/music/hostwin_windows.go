@@ -3,6 +3,7 @@
 package music
 
 import (
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -21,9 +22,13 @@ var (
 
 type realWindows struct{}
 
-func (realWindows) Windows() []WinInfo {
-	var out []WinInfo
-	cb := syscall.NewCallback(func(h uintptr, _ uintptr) uintptr {
+// enumOut collects the windows of the EnumWindows call in progress. syscall.NewCallback slots are never
+// released and Go allows about 2000 of them, so the callback is made once; the guard polls every few
+// milliseconds, so a callback per call would crash the agent within minutes.
+var (
+	enumMu  sync.Mutex
+	enumOut []WinInfo
+	enumCB  = syscall.NewCallback(func(h uintptr, _ uintptr) uintptr {
 		var cls [256]uint16
 		var pid uint32
 		pGetClassNameW.Call(h, uintptr(unsafe.Pointer(&cls[0])), 256)
@@ -31,12 +36,18 @@ func (realWindows) Windows() []WinInfo {
 		vis, _, _ := pIsWindowVisible.Call(h)
 		ex, _, _ := pGetWindowLongW.Call(h, ^uintptr(19)) // GWL_EXSTYLE = -20
 		own, _, _ := pGetWindow.Call(h, 4)                // GW_OWNER
-		out = append(out, WinInfo{H: h, Class: syscall.UTF16ToString(cls[:]), PID: pid,
+		enumOut = append(enumOut, WinInfo{H: h, Class: syscall.UTF16ToString(cls[:]), PID: pid,
 			Visible: vis != 0, Ex: uint32(ex), Owner: own})
 		return 1
 	})
-	pEnumWindows.Call(cb, 0)
-	return out
+)
+
+func (realWindows) Windows() []WinInfo {
+	enumMu.Lock()
+	defer enumMu.Unlock()
+	enumOut = nil
+	pEnumWindows.Call(enumCB, 0)
+	return enumOut
 }
 
 func (realWindows) SetExStyle(h uintptr, ex uint32) {

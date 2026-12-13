@@ -35,6 +35,7 @@ type muResult struct {
 	msg   string
 	note  string
 	ok    bool
+	add   bool // the answer of an "add": its busy state ends
 	cover []byte
 	url   string
 }
@@ -59,6 +60,7 @@ func (o *Overlay) openMusic(now time.Time) {
 	o.p.Dismiss(now)
 	o.jokeImg.Close()
 	o.mc = NewMusicCard()
+	MusicFrames.Reset()
 	o.mcQueue, o.mcNote, o.mcCover, o.mcCoverURL = nil, "", nil, ""
 	o.mcSig, o.mcTickAt, o.mcQueueAt = "", time.Time{}, time.Time{}
 	o.mc.Update(o.Music.Snapshot())
@@ -102,6 +104,15 @@ func (o *Overlay) musicQueue() {
 // musicRequest does what the model asked for.
 func (o *Overlay) musicRequest(r MuReq, now time.Time) {
 	m := o.Music
+	if r.Kind != MuNone && o.mc != nil && !o.mcGate.Allow(r, now) {
+		return // the same action a moment ago: it is one action
+	}
+	if (r.Kind == MuAdd || r.Kind == MuPlay) && o.mc != nil {
+		if o.mc.Busy(r.Kind, r.Row.URI) {
+			return // its answer has not come
+		}
+		o.mc.SetBusy(r.Kind, r.Row.URI)
+	}
 	switch r.Kind {
 	case MuClose:
 		o.closeMusic(now)
@@ -120,7 +131,7 @@ func (o *Overlay) musicRequest(r MuReq, now time.Time) {
 		o.musicRun(func(ctx context.Context) muResult {
 			msg := m.AddRow(ctx, row)
 			rows, note, ok := m.QueueRows(ctx) // the queue shows the song that was added
-			return muResult{kind: muResQueue, rows: rows, note: note, ok: ok, msg: msg}
+			return muResult{kind: muResQueue, rows: rows, note: note, ok: ok, msg: msg, add: true}
 		})
 	case MuToggle:
 		m.Do(CmdMusicToggle)
@@ -128,6 +139,10 @@ func (o *Overlay) musicRequest(r MuReq, now time.Time) {
 		m.Do(CmdMusicNext)
 	case MuPrev:
 		m.Do(CmdMusicPrev)
+	case MuShuffle:
+		m.Do(CmdMusicShuffle)
+	case MuRepeat:
+		m.Do(CmdMusicRepeat)
 	case MuConnect:
 		m.Do(CmdMusicConnect)
 	case MuDisconnect:
@@ -151,10 +166,14 @@ func (o *Overlay) drainMusic(now time.Time) {
 			case muResSearch:
 				o.mc.SetResults(r.rows, r.msg)
 			case muResPlay:
+				o.mc.ClearBusy()
 				o.mc.Say(r.msg)
 			case muResQueue:
 				if r.ok {
 					o.mcQueue, o.mcNote = r.rows, r.note
+				}
+				if r.msg != "" || r.add {
+					o.mc.ClearBusy()
 				}
 				o.mc.Say(r.msg)
 			case muResCover:
@@ -214,12 +233,23 @@ func (o *Overlay) tickMusic(now time.Time) {
 func (o *Overlay) drawMusic(now time.Time) {
 	o.mc.OX = (float64(o.winW) - MuW) / 2
 	o.mc.OY = float64(o.winH) - MuH - muMargin
+	t0 := time.Now()
 	DrawMusic(o.canvas, o.mc, o.mcCover, o.face, o.measure, o.scale, now)
+	t1 := time.Now()
 	o.present()
+	t2 := time.Now()
+	part := "draw"
+	if t2.Sub(t1) > t1.Sub(t0) {
+		part = "present"
+	}
+	MusicFrames.Add(part, t2.Sub(t0))
 }
 
 // musicChar is a typed character with the card up.
-func (o *Overlay) musicChar(u uint16, now time.Time) {
+func (o *Overlay) musicChar(u uint16, repeat bool, now time.Time) {
+	if repeat && (u == 0x0D || u == 0x20 || u == 0x1B) {
+		return // a held key is one press: Enter, Space and Esc do not repeat
+	}
 	var req MuReq
 	switch {
 	case u == 0x16: // Ctrl+V
@@ -273,6 +303,18 @@ func (o *Overlay) musicPointer(lp uintptr) (x, y float64) {
 func (o *Overlay) musicClick(lp uintptr, now time.Time) {
 	x, y := o.musicPointer(lp)
 	o.musicRequest(o.mc.Click(x, y), now)
+	if o.mc != nil {
+		o.mcSig = ""
+		o.sync(now)
+	}
+}
+
+// musicClickUp is the release of the mouse button: the buttons act now.
+func (o *Overlay) musicClickUp(lp uintptr, now time.Time) {
+	x, y := o.musicPointer(lp)
+	req := o.mc.ClickUp(x, y)
+	o.mc.Release()
+	o.musicRequest(req, now)
 	if o.mc != nil {
 		o.mcSig = ""
 		o.sync(now)

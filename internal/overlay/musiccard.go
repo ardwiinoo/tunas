@@ -43,6 +43,9 @@ type MusicSnap struct {
 	Volume    int       // percent; -1 = not set from here
 	Queue     []MusicRow
 	QueueNote string // "Antrean Spotify tidak bisa dibaca..." when the queue is the local list
+	Shuffle   bool   // the real state of the player
+	Repeat    string // music.RepeatOff, RepeatContext or RepeatTrack
+	Modes     bool   // Spotify lets this app set them: the two buttons show
 }
 
 // Position is where the song is at now: it moves on only while it plays.
@@ -113,6 +116,8 @@ const (
 	MuConnect
 	MuDisconnect
 	MuVolume
+	MuShuffle
+	MuRepeat
 )
 
 // MuReq is one request.
@@ -137,7 +142,10 @@ type MusicCard struct {
 	// of the window, the drawing and the clicks use the same ones.
 	OX, OY float64
 
-	dragVol bool
+	dragVol  bool
+	pressed  MuReq // the button held down, until the mouse button goes up
+	busyKind MuReqKind
+	busyURI  string
 }
 
 // PointerAt turns a pointer position in device px of the window into the logical px of the card.
@@ -308,6 +316,8 @@ type MuLayout struct {
 	Bar                  Rect
 	TimeL, TimeR         Rect
 	Prev, Toggle, Next   Rect
+	Shuffle, Repeat      Rect
+	ModeText             Rect // "Acak: nyala · Ulang: lagu", on the line of the queue label
 	VolIcon, VolBar      Rect
 	QueueLabel           Rect
 	QueueRows            [muQueue]Rect
@@ -342,13 +352,16 @@ func (c *MusicCard) Layout() MuLayout {
 	l.TimeL = Rect{X: tx, Y: y + 56, W: 50, H: 16}
 	l.TimeR = Rect{X: MuW - muPad - 50, Y: y + 56, W: 50, H: 16}
 	y += 72 + 8
-	l.Prev = Rect{X: muPad, Y: y, W: 36, H: 30}
-	l.Toggle = Rect{X: muPad + 42, Y: y, W: 36, H: 30}
-	l.Next = Rect{X: muPad + 84, Y: y, W: 36, H: 30}
-	l.VolIcon = Rect{X: muPad + 134, Y: y + 7, W: 18, H: 16}
-	l.VolBar = Rect{X: muPad + 160, Y: y + 11, W: MuW - muPad - (muPad + 160), H: 8}
+	l.Prev = Rect{X: muPad, Y: y, W: 32, H: 30}
+	l.Toggle = Rect{X: muPad + 34, Y: y, W: 32, H: 30}
+	l.Next = Rect{X: muPad + 68, Y: y, W: 32, H: 30}
+	l.Shuffle = Rect{X: muPad + 104, Y: y, W: 32, H: 30}
+	l.Repeat = Rect{X: muPad + 138, Y: y, W: 32, H: 30}
+	l.VolIcon = Rect{X: muPad + 180, Y: y + 7, W: 18, H: 16}
+	l.VolBar = Rect{X: muPad + 206, Y: y + 11, W: MuW - muPad - (muPad + 206), H: 8}
 	y += 38
 	l.QueueLabel = Rect{X: muPad, Y: y, W: inner, H: LineHeight}
+	l.ModeText = Rect{X: MuW - muPad - 200, Y: y, W: 200, H: LineHeight}
 	y += 22
 	for i := range l.QueueRows {
 		l.QueueRows[i] = Rect{X: muPad, Y: y + float64(i)*muQueueH, W: inner, H: muQueueH}
@@ -362,54 +375,122 @@ func (l MuLayout) VolumeAt(x float64) int {
 	return int(min(max((x-l.VolBar.X)/l.VolBar.W, 0), 1)*100 + 0.5)
 }
 
-// Click is a click at (x, y) in logical px (the glue divides device px by the scale).
-func (c *MusicCard) Click(x, y float64) MuReq {
+// muHit is what a point on the card means: the request, and what the click does to the focus.
+type muHit struct {
+	Req      MuReq
+	Focus    MuFocus
+	Sel      int
+	SetFocus bool
+	Drag     bool // the volume bar: it acts on the press and follows the pointer
+}
+
+// hit says what the point (x, y) of the card means. It changes nothing.
+func (c *MusicCard) hit(x, y float64) muHit {
 	l := c.Layout()
 	conn := c.Snap.Conn
 	switch {
 	case l.CloseBtn.Contains(x, y):
-		return MuReq{Kind: MuClose}
+		return muHit{Req: MuReq{Kind: MuClose}}
 	case l.ConnectBtn.Contains(x, y):
 		if conn.Kind == music.ConnOn || conn.Kind == music.ConnConnecting {
-			return MuReq{Kind: MuDisconnect}
+			return muHit{Req: MuReq{Kind: MuDisconnect}}
 		}
-		return MuReq{Kind: MuConnect}
+		return muHit{Req: MuReq{Kind: MuConnect}}
 	case l.SearchBox.Contains(x, y):
-		c.Focus = MuFocusSearch
+		return muHit{Focus: MuFocusSearch, SetFocus: true}
 	case l.SearchBtn.Contains(x, y):
-		c.Focus = MuFocusSearch
+		h := muHit{Focus: MuFocusSearch, SetFocus: true}
 		if t := strings.TrimSpace(c.Draft); t != "" {
-			c.State, c.Msg = MuSearching, ""
-			return MuReq{Kind: MuSearch, Text: t}
+			h.Req = MuReq{Kind: MuSearch, Text: t}
 		}
+		return h
 	case l.Prev.Contains(x, y):
-		return MuReq{Kind: MuPrev}
+		return muHit{Req: MuReq{Kind: MuPrev}}
 	case l.Toggle.Contains(x, y):
-		return MuReq{Kind: MuToggle}
+		return muHit{Req: MuReq{Kind: MuToggle}}
 	case l.Next.Contains(x, y):
-		return MuReq{Kind: MuNext}
+		return muHit{Req: MuReq{Kind: MuNext}}
+	case c.Snap.Modes && l.Shuffle.Contains(x, y):
+		return muHit{Req: MuReq{Kind: MuShuffle}}
+	case c.Snap.Modes && l.Repeat.Contains(x, y):
+		return muHit{Req: MuReq{Kind: MuRepeat}}
 	case l.VolBar.Contains(x, y) || (Rect{X: l.VolBar.X - 4, Y: l.VolBar.Y - 8, W: l.VolBar.W + 8, H: l.VolBar.H + 16}).Contains(x, y):
-		c.dragVol = true
-		return MuReq{Kind: MuVolume, Pct: l.VolumeAt(x)}
+		return muHit{Req: MuReq{Kind: MuVolume, Pct: l.VolumeAt(x)}, Drag: true}
 	}
 	for i, row := range c.Results {
 		if i >= muResults {
 			break
 		}
 		if l.AddBtns[i].Contains(x, y) {
-			c.Focus, c.Sel = MuFocusList, i
-			return MuReq{Kind: MuAdd, Row: row}
+			return muHit{Req: MuReq{Kind: MuAdd, Row: row}, Focus: MuFocusList, Sel: i, SetFocus: true}
 		}
 		if l.Rows[i].Contains(x, y) {
-			c.Focus, c.Sel = MuFocusList, i
-			return MuReq{Kind: MuPlay, Row: row}
+			return muHit{Req: MuReq{Kind: MuPlay, Row: row}, Focus: MuFocusList, Sel: i, SetFocus: true}
 		}
 	}
 	if c.State == MuLogin && l.ConnText.Contains(x, y) {
-		return MuReq{Kind: MuConnect}
+		return muHit{Req: MuReq{Kind: MuConnect}}
 	}
+	return muHit{}
+}
+
+// sameAction tells whether two requests are the same button of the same row.
+func sameAction(a, b MuReq) bool {
+	return a.Kind == b.Kind && a.Row.URI == b.Row.URI && a.Text == b.Text
+}
+
+// Click is the press of the button at (x, y) in logical px (the glue divides device px by the scale).
+// Only the volume bar acts on the press; every other button acts when the button is released over the
+// same place (ClickUp), so one click is one action (Fase 22f).
+func (c *MusicCard) Click(x, y float64) MuReq {
+	h := c.hit(x, y)
+	if h.SetFocus {
+		c.Focus = h.Focus
+		if h.Focus == MuFocusList {
+			c.Sel = h.Sel
+		}
+	}
+	if h.Drag {
+		c.dragVol = true
+		c.pressed = MuReq{}
+		return h.Req
+	}
+	c.pressed = h.Req
 	return MuReq{}
 }
+
+// Pressed says that the button of this request is held down (it is drawn as pressed).
+func (c *MusicCard) Pressed() MuReq { return c.pressed }
+
+// ClickUp is the release of the mouse button. It returns the request only when the pointer is still on
+// the button that was pressed.
+func (c *MusicCard) ClickUp(x, y float64) MuReq {
+	p := c.pressed
+	c.pressed = MuReq{}
+	if p.Kind == MuNone {
+		return MuReq{}
+	}
+	h := c.hit(x, y)
+	if !sameAction(p, h.Req) {
+		return MuReq{}
+	}
+	if h.Req.Kind == MuSearch {
+		c.State, c.Msg = MuSearching, ""
+	}
+	return h.Req
+}
+
+// Busy says that the request of this row is out and its answer has not come: the button shows it and a
+// second click on it does nothing.
+func (c *MusicCard) Busy(k MuReqKind, uri string) bool {
+	return c.busyKind == k && c.busyURI == uri && k != MuNone
+}
+
+// SetBusy marks the request of a row as out; ClearBusy when its answer came.
+func (c *MusicCard) SetBusy(k MuReqKind, uri string) { c.busyKind, c.busyURI = k, uri }
+
+// ClearBusy ends the busy state.
+func (c *MusicCard) ClearBusy() { c.busyKind, c.busyURI = MuNone, "" }
 
 // Drag follows the pointer while the volume bar is held.
 func (c *MusicCard) Drag(x float64) MuReq {
@@ -429,7 +510,7 @@ func (c *MusicCard) Dragging() bool { return c.dragVol }
 func MusicCardStrings() []string {
 	out := []string{"Cari lagu", "Ketik judul lalu Enter", "Tidak ada hasil.", "Mencari…", "Antrean", "Antrean kosong", "Masuk ke Spotify",
 		"Connect", "Disconnect", "Putuskan", "Sambungkan", "Belum ada lagu yang diputar", "dan 99 lagi", "0:00", "9:59",
-		"Antrean Spotify tidak bisa dibaca; ini hanya lagu yang kamu tambahkan lewat Tunas.", "Tambah ke antrean", "Volume"}
+		"Antrean Spotify tidak bisa dibaca; ini hanya lagu yang kamu tambahkan lewat Tunas.", "Tambah ke antrean", "Volume", music.RepeatText(music.RepeatOff), music.RepeatText(music.RepeatContext), music.RepeatText(music.RepeatTrack), music.ShuffleText(true), music.ShuffleText(false), " · "}
 	out = append(out, music.QueueNote)
 	for _, code := range []string{music.ErrNoPremium, music.ErrNoWidevine, music.ErrAuth, music.ErrConnectHang, music.ErrNetwork,
 		music.ErrPlayback, music.ErrHost, music.ErrPort, music.ErrQuota, music.ErrNoDevice, "lain"} {
@@ -440,4 +521,29 @@ func MusicCardStrings() []string {
 		out = append(out, music.ConnLine(st).Text)
 	}
 	return out
+}
+
+// muGate is the key of one action: the same action twice within muSameAction is one action. It guards
+// against a double event (key repeat, a double press) as well as a hand that is quick (Fase 22f).
+const muSameAction = 400 * time.Millisecond
+
+// ActionGate lets an action through once per muSameAction.
+type ActionGate struct {
+	last MuReq
+	at   time.Time
+}
+
+// Allow says whether the request may run now. The volume and the close button always may.
+func (g *ActionGate) Allow(r MuReq, now time.Time) bool {
+	if r.Kind == MuNone {
+		return false
+	}
+	if r.Kind == MuVolume || r.Kind == MuClose {
+		return true
+	}
+	if sameAction(g.last, r) && now.Sub(g.at) < muSameAction && !now.Before(g.at) {
+		return false
+	}
+	g.last, g.at = r, now
+	return true
 }

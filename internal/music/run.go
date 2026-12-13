@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/ardwiinoo/tunas/internal/jokes"
 )
@@ -228,30 +229,56 @@ func (s *Service) nowText() string {
 	return "Tunas siap, belum ada lagu. Cari lagu: /search <kata>."
 }
 
+// ModesAvailable says whether the repeat and shuffle buttons may show: they do until Spotify refuses.
+func (s *Service) ModesAvailable() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.modesDenied
+}
+
+// modeCall sets repeat or shuffle through the Web API (the SDK has no method for them). A 403 means
+// that Spotify does not give these two to this app: it is remembered and the buttons go away.
+func (s *Service) modeCall(ctx context.Context, path string, q url.Values) string {
+	status, _, err := s.call(ctx, http.MethodPut, path, q, nil)
+	if err == nil && status == http.StatusForbidden {
+		s.mu.Lock()
+		s.modesDenied = true
+		s.mu.Unlock()
+		return ModesDenied
+	}
+	return s.reply(status, err)
+}
+
+// ToggleShuffle turns shuffle on when the player has it off and the other way round; the state it
+// reads is the one the page reported, not a copy kept here.
+func (s *Service) ToggleShuffle(ctx context.Context) string {
+	np, _ := s.Now()
+	return s.shuffle(ctx, map[bool]int{true: 0, false: 1}[np.Shuffle])
+}
+
+// CycleRepeat moves repeat to the next mode: off, context, track, off.
+func (s *Service) CycleRepeat(ctx context.Context) string {
+	np, _ := s.Now()
+	return s.repeat(ctx, NextRepeat(np.Repeat))
+}
+
 func (s *Service) shuffle(ctx context.Context, n int) string {
 	id, ok := s.device()
 	if !ok {
 		return notConnected
 	}
 	on := n == 1
-	if n < 0 { // a toggle: the state of the page is not read; the owner is told what was set
-		s.mu.Lock()
-		s.shuf = !s.shuf
-		on = s.shuf
-		s.mu.Unlock()
-	} else {
-		s.mu.Lock()
-		s.shuf = on
-		s.mu.Unlock()
+	if n < 0 { // a toggle: the state is the one the page reported
+		np, _ := s.Now()
+		on = !np.Shuffle
 	}
-	status, _, err := s.call(ctx, http.MethodPut, "/me/player/shuffle", url.Values{"state": {fmt.Sprint(on)}, "device_id": {id}}, nil)
-	if m := s.reply(status, err); m != "" {
+	if m := s.modeCall(ctx, "/me/player/shuffle", url.Values{"state": {fmt.Sprint(on)}, "device_id": {id}}); m != "" {
 		return m
 	}
-	if on {
-		return "Acak: nyala."
-	}
-	return "Acak: mati."
+	s.mu.Lock()
+	s.shuf = on
+	s.mu.Unlock()
+	return ShuffleText(on) + "."
 }
 
 func (s *Service) repeat(ctx context.Context, mode string) string {
@@ -259,11 +286,10 @@ func (s *Service) repeat(ctx context.Context, mode string) string {
 	if !ok {
 		return notConnected
 	}
-	status, _, err := s.call(ctx, http.MethodPut, "/me/player/repeat", url.Values{"state": {mode}, "device_id": {id}}, nil)
-	if m := s.reply(status, err); m != "" {
+	if m := s.modeCall(ctx, "/me/player/repeat", url.Values{"state": {mode}, "device_id": {id}}); m != "" {
 		return m
 	}
-	return map[string]string{"off": "Ulangi: mati.", "track": "Ulangi: lagu ini.", "context": "Ulangi: daftar putar atau album."}[mode]
+	return map[string]string{RepeatOff: "Ulangi: mati.", RepeatTrack: "Ulangi: lagu ini.", RepeatContext: "Ulangi: daftar putar atau album."}[mode]
 }
 
 // QueueView is the text of /queue. The Web API queue is read when Spotify lets the app; when it
@@ -297,15 +323,54 @@ func (s *Service) QueueView(ctx context.Context) string {
 	return FormatQueue(cur, rows, "")
 }
 
+// queueFresh is how long a read of the queue is reused. The card asked for the queue twice within
+// 7 ms (the song changed and the add finished); the second read is the same answer.
+const queueFresh = 1500 * time.Millisecond
+
+type queueCache struct {
+	at    time.Time
+	rows  []Track
+	local bool
+	ok    bool
+}
+
+// QueueStats counts a queue without showing any of it: how many items, how many different URIs, and how
+// many are the song that plays now. These three numbers are what goes in the log (never a title).
+func QueueStats(cur *Track, rows []Track) (n, distinct, sameAsCurrent int) {
+	seen := map[string]bool{}
+	for _, r := range rows {
+		seen[r.URI] = true
+		if cur != nil && cur.URI != "" && r.URI == cur.URI {
+			sameAsCurrent++
+		}
+	}
+	return len(rows), len(seen), sameAsCurrent
+}
+
 // QueueRows is the queue for the card: the songs after the one playing (never the one playing), from
-// Spotify when it lets the app read it, else the local list of /add with local true.
+// Spotify when it lets the app read it, else the local list of /add with local true. The rows are what
+// Spotify answered, as they are: a repeated song is shown repeated. Reads that come together or within
+// queueFresh share one call; a song added through Queue makes the next read go out again.
 func (s *Service) QueueRows(ctx context.Context) (rows []Track, local bool, ok bool) {
 	if !s.connected() {
 		return nil, false, false
 	}
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	if c := s.qcache; !c.at.IsZero() && s.now().Sub(c.at) < queueFresh && s.now().Sub(c.at) >= 0 {
+		return append([]Track(nil), c.rows...), c.local, c.ok
+	}
+	rows, local, ok = s.readQueue(ctx)
+	s.qcache = queueCache{at: s.now(), rows: append([]Track(nil), rows...), local: local, ok: ok}
+	return rows, local, ok
+}
+
+func (s *Service) readQueue(ctx context.Context) (rows []Track, local bool, ok bool) {
 	status, b, err := s.call(ctx, http.MethodGet, "/me/player/queue", nil, nil)
 	if err == nil && status == http.StatusOK {
-		if _, r, parsed := ParseQueue(b); parsed {
+		if cur, r, parsed := ParseQueue(b); parsed {
+			n, distinct, same := QueueStats(cur, r)
+			s.log.Info("music queue read", "items", n, "distinct", distinct, "same_as_playing", same)
 			return r, false, true
 		}
 	}

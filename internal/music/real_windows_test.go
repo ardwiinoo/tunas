@@ -4,10 +4,13 @@ package music
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -128,5 +131,101 @@ func TestRealHostIsNotInAltTabAndKeepsPlaying(t *testing.T) {
 		if InAltTab(w) {
 			t.Fatalf("the host window is in Alt+Tab: %+v", w)
 		}
+	}
+}
+
+// TestRealHostMemory measures the memory of the player window: by Job Object and by the old command
+// line search, and with some flags added one by one (TUNAS_REAL_MUSIC=1). The real page loads the SDK
+// with a made-up token, which is as far as it can go without an account.
+func TestRealHostMemory(t *testing.T) {
+	if os.Getenv("TUNAS_REAL_MUSIC") == "" {
+		t.Skip("set TUNAS_REAL_MUSIC=1 to open a real Edge window")
+	}
+	variants := []struct {
+		name  string
+		extra []string
+	}{
+		{"--disable-extensions", []string{"--disable-extensions"}},
+		{"ext + sync + renderer-limit=1", []string{"--disable-extensions", "--disable-sync", "--renderer-process-limit=1"}},
+		{"ext + sync + renderer-limit + gpu off", []string{"--disable-extensions", "--disable-sync", "--renderer-process-limit=1", "--disable-gpu"}},
+		{"ext + sync + renderer-limit + site-per-process off", []string{"--disable-extensions", "--disable-sync", "--renderer-process-limit=1", "--disable-site-isolation-trials", "--disable-features=IsolateOrigins,site-per-process"}},
+		{"ext + sync + limit + in-process-gpu", []string{"--disable-extensions", "--disable-sync", "--renderer-process-limit=1", "--in-process-gpu"}},
+	}
+	old := Addr
+	Addr = "127.0.0.1:18888" // the real agent may hold 8888
+	defer func() { Addr = old }()
+	for _, v := range variants {
+		s, logs, _, _ := newSvc(t)
+		s.mk = func() host { return &edgeHost{extra: v.extra} }
+		s.auth.tok = tokens{Access: "not-a-real-token", Refresh: "R", Expires: time.Now().Add(time.Hour)}
+		if err := s.serve(); err != nil {
+			t.Fatal(err)
+		}
+		s.setState(Mulai, "")
+		s.startHost(false)
+		time.Sleep(14 * time.Second) // fixed point in time: the page, the CDM check and the first renderers are up
+		ws, priv, n := s.HostMemoryFull(t.Context())
+		s.mu.Lock()
+		dir := s.host.Dir()
+		s.mu.Unlock()
+		oldMB, oldN := hostMemoryByCommandLine(t.Context(), dir)
+		widevine := "?"
+		if strings.Contains(logs.String(), "event=widevine ok=true") {
+			widevine = "ok"
+		} else if strings.Contains(logs.String(), "event=widevine") {
+			widevine = "NOT ok"
+		}
+		t.Logf("%-46s job: %4d MB ws, %4d MB private, %2d processes | command line: %4d MB, %2d processes | widevine %s", v.name, ws, priv, n, oldMB, oldN, widevine)
+		s.Close()
+		time.Sleep(2 * time.Second)
+	}
+}
+
+// TestRealHostWindows lists every top-level window of the player's processes (class, visible, tool
+// window flag, in the taskbar or not; never a title) at several moments, and again after a second
+// window is opened in the same profile, the way a reload or a login does (TUNAS_REAL_MUSIC=1).
+func TestRealHostWindows(t *testing.T) {
+	if os.Getenv("TUNAS_REAL_MUSIC") == "" {
+		t.Skip("set TUNAS_REAL_MUSIC=1 to open a real Edge window")
+	}
+	old := Addr
+	Addr = "127.0.0.1:18888"
+	defer func() { Addr = old }()
+	s, _, _, _ := newSvc(t)
+	h := &edgeHost{}
+	s.mk = func() host { return h }
+	s.auth.tok = tokens{Access: "not-a-real-token", Refresh: "R", Expires: time.Now().Add(time.Hour)}
+	if err := s.serve(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.setState(Mulai, "")
+	s.startHost(false)
+	ws := systemWindows()
+	list := func(label string) {
+		in := map[uint32]bool{}
+		for _, p := range h.Pids() {
+			in[p] = true
+		}
+		var rows []string
+		for _, w := range ws.Windows() {
+			if !in[w.PID] {
+				continue
+			}
+			rows = append(rows, fmt.Sprintf("%s vis=%v tool=%v app=%v owner=%v taskbar=%v", w.Class, w.Visible, w.Ex&WSExToolWindow != 0, w.Ex&WSExAppWindow != 0, w.Owner != 0, InAltTab(w)))
+		}
+		t.Logf("%-28s procs=%d windows=%d\n    %s", label, len(in), len(rows), strings.Join(rows, "\n    "))
+	}
+	list("t=0.1s")
+	time.Sleep(3 * time.Second)
+	list("t=3s")
+	time.Sleep(27 * time.Second) // past the 20 s the quiet-down runs
+	list("t=30s")
+	exe, _ := findEdge()
+	second := exec.Command(exe, append(edgeArgs("http://"+Addr+"/player", h.Dir(), false), "--new-window")...)
+	_ = second.Start()
+	for _, d := range []time.Duration{100, 300, 1000, 3000} {
+		time.Sleep(d * time.Millisecond)
+		list(fmt.Sprintf("second window +%dms", d))
 	}
 }

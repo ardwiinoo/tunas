@@ -290,7 +290,13 @@ func TestClicksOnEveryButtonOnEveryScale(t *testing.T) {
 		click := func(r Rect) MuReq {
 			x, y := centre(r)
 			dx, dy := (x+muMargin)*s, (y+muMargin)*s // the device pixel the owner pressed
-			return c.Click(c.PointerAt(dx, dy, s))
+			px, py := c.PointerAt(dx, dy, s)
+			if r := c.Click(px, py); r.Kind == MuVolume {
+				return r // the volume bar acts on the press and follows the pointer
+			} else if r.Kind != MuNone {
+				t.Errorf("scale %v: a button acted on the press: %+v", s, r)
+			}
+			return c.ClickUp(px, py)
 		}
 		for name, tc := range map[string]struct {
 			r    Rect
@@ -356,7 +362,8 @@ func TestConnectButtonMeansWhatTheStateSays(t *testing.T) {
 		c := NewMusicCard()
 		c.Update(MusicSnap{Conn: music.Conn{Kind: kind, Login: kind == music.ConnLogin}})
 		x, y := centre(c.Layout().ConnectBtn)
-		if got := c.Click(x, y); got.Kind != want {
+		c.Click(x, y)
+		if got := c.ClickUp(x, y); got.Kind != want {
 			t.Errorf("kind %d: %+v, want %d", kind, got, want)
 		}
 	}
@@ -483,3 +490,173 @@ func TestCardDrawsInEveryState(t *testing.T) {
 }
 
 var _ = context.Background
+
+// Defect 3 (PRD 22f): one click on "tambah ke antrean" must be one action. The agent log of the owner
+// showed one POST per click, so the card itself is held to the same rule: a button acts when the mouse
+// goes up over it, once, and a second request of the same row within 400 ms is ignored.
+func TestOneClickOneAction(t *testing.T) {
+	c := NewMusicCard()
+	c.Update(MusicSnap{Conn: music.ConnLine(music.Status{State: music.Siap}), Volume: 50})
+	c.SetResults(rows(5), "")
+	x, y := centre(c.Layout().AddBtns[2])
+	if r := c.Click(x, y); r.Kind != MuNone {
+		t.Fatalf("the press acted: %+v", r)
+	}
+	if c.Pressed().Kind != MuAdd {
+		t.Fatal("the pressed button is not remembered")
+	}
+	if r := c.ClickUp(x, y); r.Kind != MuAdd || r.Row.URI != rows(5)[2].URI {
+		t.Fatalf("release: %+v", r)
+	}
+	if r := c.ClickUp(x, y); r.Kind != MuNone {
+		t.Fatalf("a second release acted: %+v", r)
+	}
+	// pressed on one button, released on another: nothing happens
+	c.Click(x, y)
+	x2, y2 := centre(c.Layout().AddBtns[3])
+	if r := c.ClickUp(x2, y2); r.Kind != MuNone {
+		t.Fatalf("moved away before the release: %+v", r)
+	}
+	// pressed, released outside the card: nothing
+	c.Click(x, y)
+	if r := c.ClickUp(-50, -50); r.Kind != MuNone {
+		t.Fatalf("released outside: %+v", r)
+	}
+}
+
+func TestActionGateIgnoresTheSameActionWithin400ms(t *testing.T) {
+	var g ActionGate
+	t0 := time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)
+	add := MuReq{Kind: MuAdd, Row: MusicRow{URI: "spotify:track:1"}}
+	other := MuReq{Kind: MuAdd, Row: MusicRow{URI: "spotify:track:2"}}
+	if !g.Allow(add, t0) {
+		t.Fatal("the first action must run")
+	}
+	for _, d := range []time.Duration{time.Millisecond, 50 * time.Millisecond, 399 * time.Millisecond} {
+		if g.Allow(add, t0.Add(d)) {
+			t.Fatalf("the same action after %v ran again", d)
+		}
+	}
+	if !g.Allow(other, t0.Add(100*time.Millisecond)) {
+		t.Fatal("another row is another action")
+	}
+	if !g.Allow(add, t0.Add(900*time.Millisecond)) {
+		t.Fatal("after 400 ms the owner may add the same song again")
+	}
+	if g.Allow(MuReq{}, t0) {
+		t.Fatal("an empty request ran")
+	}
+	// the volume follows the pointer: every step runs
+	v := MuReq{Kind: MuVolume, Pct: 40}
+	if !g.Allow(v, t0) || !g.Allow(v, t0.Add(time.Millisecond)) {
+		t.Fatal("the volume must not be gated")
+	}
+}
+
+func TestBusyRowIgnoresASecondRequestUntilTheAnswer(t *testing.T) {
+	c := NewMusicCard()
+	if c.Busy(MuAdd, "u1") {
+		t.Fatal("busy at the start")
+	}
+	c.SetBusy(MuAdd, "u1")
+	if !c.Busy(MuAdd, "u1") || c.Busy(MuAdd, "u2") || c.Busy(MuPlay, "u1") {
+		t.Fatal("busy must be exactly that request")
+	}
+	c.ClearBusy()
+	if c.Busy(MuAdd, "u1") {
+		t.Fatal("busy after the answer")
+	}
+}
+
+// ---- 22f: repeat and shuffle on the card ----
+
+func TestRepeatAndShuffleButtonsActOnReleaseAndHideWhenSpotifyRefuses(t *testing.T) {
+	for _, s := range muScales {
+		c := NewMusicCard()
+		snap := MusicSnap{Conn: music.ConnLine(music.Status{State: music.Siap}), Volume: 50, Modes: true}
+		c.Update(snap)
+		l := c.Layout()
+		for name, tc := range map[string]struct {
+			r    Rect
+			want MuReqKind
+		}{"shuffle": {l.Shuffle, MuShuffle}, "repeat": {l.Repeat, MuRepeat}} {
+			x, y := centre(tc.r)
+			px, py := c.PointerAt((x+muMargin)*s, (y+muMargin)*s, s)
+			if r := c.Click(px, py); r.Kind != MuNone {
+				t.Errorf("scale %v: %s acted on the press", s, name)
+			}
+			if r := c.ClickUp(px, py); r.Kind != tc.want {
+				t.Errorf("scale %v: %s gave %+v", s, name, r)
+			}
+		}
+		snap.Modes = false // Spotify said no: nothing is there to click
+		c.Update(snap)
+		x, y := centre(l.Repeat)
+		c.Click(x, y)
+		if r := c.ClickUp(x, y); r.Kind != MuNone {
+			t.Errorf("scale %v: a hidden button acted: %+v", s, r)
+		}
+	}
+}
+
+func TestModeButtonsDoNotOverlapTheirNeighbours(t *testing.T) {
+	l := NewMusicCard().Layout()
+	rs := []Rect{l.Prev, l.Toggle, l.Next, l.Shuffle, l.Repeat, l.VolIcon, l.VolBar}
+	for i := range rs {
+		for j := i + 1; j < len(rs); j++ {
+			a, b := rs[i], rs[j]
+			if a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H {
+				t.Errorf("controls %d and %d overlap: %+v %+v", i, j, a, b)
+			}
+		}
+	}
+	if l.VolBar.W < 60 {
+		t.Errorf("the volume bar is only %v wide", l.VolBar.W)
+	}
+	if l.ModeText.X+l.ModeText.W > MuW {
+		t.Error("the mode words leave the card")
+	}
+}
+
+// the three repeat modes and the two shuffle states are different pictures at every scale, and every
+// picture draws something
+func TestRepeatAndShuffleIconsDifferAtEveryScale(t *testing.T) {
+	for _, s := range muScales {
+		size := int(32 * s)
+		pic := func(draw func(c *Canvas, x, y, w, h float32)) string {
+			c := NewCanvas(size, size)
+			draw(c, 0, 0, float32(size), float32(size))
+			ink := 0
+			for _, p := range c.Img.Pix {
+				if p != 0 {
+					ink++
+				}
+			}
+			if ink == 0 {
+				t.Fatalf("scale %v: an icon drew nothing", s)
+			}
+			return string(c.Img.Pix)
+		}
+		seen := map[string]string{}
+		for _, m := range []string{music.RepeatOff, music.RepeatContext, music.RepeatTrack} {
+			m := m
+			p := pic(func(c *Canvas, x, y, w, h float32) { iconRepeat(c, x, y, w, h, s, m) })
+			if other, dup := seen[p]; dup {
+				t.Errorf("scale %v: repeat %q looks like %q", s, m, other)
+			}
+			seen[p] = m
+		}
+		on := pic(func(c *Canvas, x, y, w, h float32) { iconShuffle(c, x, y, w, h, s, modeColour(true)) })
+		off := pic(func(c *Canvas, x, y, w, h float32) { iconShuffle(c, x, y, w, h, s, modeColour(false)) })
+		if on == off {
+			t.Errorf("scale %v: shuffle on and off look the same", s)
+		}
+	}
+}
+
+func TestModeWordsAreFourDifferentTexts(t *testing.T) {
+	words := map[string]bool{music.RepeatText(music.RepeatOff): true, music.RepeatText(music.RepeatContext): true, music.RepeatText(music.RepeatTrack): true}
+	if len(words) != 3 || music.ShuffleText(true) == music.ShuffleText(false) {
+		t.Fatalf("%v", words)
+	}
+}
