@@ -241,7 +241,8 @@ func (o *Overlay) tickMusic(now time.Time) {
 		}
 		o.mcTitle = snap.Title
 		o.musicQueue() // the song changed: the queue moved on
-	} else if now.Sub(o.mcQueueAt) > muQueueEach {
+	} else if now.Sub(o.mcQueueAt) > muQueueEach || snap.Title != o.mcTitle {
+		o.mcTitle = snap.Title // same cover, next song: the queue moved on too
 		o.musicQueue()
 	}
 	o.mc.Update(snap)
