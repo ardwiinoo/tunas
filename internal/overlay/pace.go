@@ -45,7 +45,7 @@ func (p *Presenter) IdleFrameSkipped(now, motionAt, formAt, lastDraw time.Time, 
 	switch {
 	case p.NoAnimations || eco:
 		interval = stillFrameInterval
-	case p.Form == forms.Semangat || p.Form == forms.Kaget:
+	case p.Form == forms.Semangat || p.Form == forms.Kaget || p.Dancing():
 		return false // a few seconds of hops and a jump: every tick (~15 fps)
 	}
 	return now.Sub(lastDraw) < interval

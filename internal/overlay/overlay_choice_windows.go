@@ -127,7 +127,7 @@ func (o *Overlay) SetClickLines(lines []string) { o.p.SetClickLines(lines) }
 // idleCharacter reports whether the character stays on screen with nothing to say
 // ("Karakter selalu tampil"), so that it can be clicked.
 func (o *Overlay) idleCharacter() bool {
-	return (o.tray.State.CharacterAlways || o.focusRunning() || o.p.Watering(time.Now())) && !o.charHidden && !o.CharacterOff
+	return (o.tray.State.CharacterAlways || o.focusRunning() || o.p.Watering(time.Now()) || o.p.Dancing()) && !o.charHidden && !o.CharacterOff
 }
 
 // clickHit says what a mouse message at lp (client pixels) landed on.

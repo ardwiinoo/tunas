@@ -287,6 +287,11 @@ func run(cfgPath string, debug, background bool) error {
 	ov.LoadBubbleSize, ov.SaveBubbleSize = a.BubbleSize, a.SetBubbleSize // the size stays on this laptop
 	ov.LoadCharPos, ov.SaveCharPos = a.CharPos, a.SetCharPos             // and so does the place of the character
 	ov.ConfigurePrivacy(cfg.Privacy)
+	if cfg.Spotify.ClientID != "" { // the Spotify player: only when the Client ID is in the local config (Fase 22)
+		svc, ctl := newMusic(cfg.Spotify, func(t string) { ov.Say(t, 9*time.Second) }, log)
+		ov.Music = ctl
+		defer svc.Close()
+	}
 	ov.LoadPrivacyPrefs, ov.SavePrivacyPrefs = a.PrivacyPrefs, a.SetPrivacyPrefs // the privacy curtain: choices and pause stay on this laptop
 	ov.LoadPrivacyPaused, ov.SavePrivacyPaused = a.PrivacyPaused, a.SetPrivacyPaused
 	ov.OnClickJoke = func(now time.Time) { a.JokeOnClick(now, rand.IntN) }
@@ -416,7 +421,13 @@ func (h *host) AnswerPrompt(ctx context.Context, id int64, action string) error 
 
 func (h *host) MuteWorklog(ctx context.Context) error { return h.client.MuteWorklog(ctx) }
 
-func (h *host) StatusReport(ctx context.Context) string { return h.a.StatusReport(ctx, h.client) }
+func (h *host) StatusReport(ctx context.Context) string {
+	r := h.a.StatusReport(ctx, h.client)
+	if musicStatus != nil { // the Spotify player: calls per hour and the memory of its window
+		r += "\n" + musicStatus(ctx)
+	}
+	return r
+}
 
 func (h *host) Status() string { return h.a.StatusLine(time.Now()) }
 

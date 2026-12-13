@@ -97,3 +97,18 @@ func TestParseHotkey(t *testing.T) {
 		}
 	}
 }
+
+func TestSpotifyConfig(t *testing.T) {
+	c, err := ParseAgent([]byte("server_url: https://tunas.example.com\nspotify:\n  client_id: d458817ec3554601a9740a6324b48f71\n"))
+	if err != nil || c.Spotify.ClientID == "" || c.Spotify.IdleCloseMin != 15 {
+		t.Fatalf("%v %+v", err, c.Spotify)
+	}
+	for _, bad := range []string{"client_id: nothex", "client_id: D458817EC3554601A9740A6324B48F71", "idle_close_min: 0", "idle_close_min: 999"} {
+		if _, err := ParseAgent([]byte("server_url: https://tunas.example.com\nspotify:\n  " + bad + "\n")); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if _, err := ParseAgent([]byte("server_url: https://tunas.example.com\n")); err != nil {
+		t.Fatal("no spotify block must be fine:", err)
+	}
+}

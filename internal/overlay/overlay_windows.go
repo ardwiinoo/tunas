@@ -192,6 +192,9 @@ type Overlay struct {
 	OnTegur      func(working bool)    // the owner answered the distraction nudge
 	OnChoice     func(kind, id string) // the owner answered a choice bubble (id "" = closed with Esc)
 	OnQuit       func()                // tray "Keluar"
+	// Music is the Spotify player (Fase 22); nil = no Musik menu.
+	Music MusicControl
+
 	// OnClickJoke is called after the owner clicked the character and it reacted: a
 	// daily joke may follow (Fase 14b). Called on the UI thread; it must not wait.
 	OnClickJoke func(now time.Time)
@@ -732,6 +735,14 @@ func (o *Overlay) onChar(u uint16, now time.Time) {
 func (o *Overlay) ask(ctx context.Context, cancel context.CancelFunc, req int, text string, f forms.Form, history []agent.ChatTurn) {
 	defer cancel()
 	start := time.Now()
+	if cmd, args, ok := SlashCommand(text); ok && cmd == "musik" && o.Music != nil {
+		res := chatResult{req: req, reply: o.Music.Slash(ctx, args)} // never goes to the LLM: a search text is not sent anywhere but Spotify
+		select {
+		case o.replyCh <- res:
+		case <-o.ctx.Done():
+		}
+		return
+	}
 	if cmd, args, ok := SlashCommand(text); ok && cmd != "cari" && o.tray.Host != nil {
 		o.slash(ctx, req, cmd, args) // slash commands never go to the LLM
 		return
@@ -790,6 +801,9 @@ func (o *Overlay) decline(now time.Time) {
 }
 
 func (o *Overlay) tick(now time.Time) {
+	if o.Music != nil {
+		o.p.SetMusic(o.Music.Playing() && !o.eco, now) // not in eco mode or with animations off (Dancing checks that)
+	}
 	wasKeys := o.p.KeysWanted()
 	for drained := false; !drained; {
 		select {

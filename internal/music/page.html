@@ -1,0 +1,85 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tunas</title>
+<body style="font:14px sans-serif;background:#111;color:#ddd">
+<button id="go" style="font-size:20px;padding:12px">Mulai</button>
+<pre id="log"></pre>
+<script>
+const KEY = "{{.Key}}";
+const PROBE = {{.Probe}};
+const H = {"X-Spike-Key": KEY, "Content-Type": "application/json"};
+const log = (m) => { document.getElementById("log").textContent += m + "\n"; };
+// report sends only names and numbers. Never a track title, an artist or a token.
+function report(name, data) {
+  return fetch("/event", {method: "POST", headers: H, body: JSON.stringify({name, data: data || {}})}).catch(() => {});
+}
+const t0 = performance.now();
+const ms = () => Math.round(performance.now() - t0);
+
+async function widevine() {
+  const out = {};
+  try {
+    const cfg = [{initDataTypes: ["cenc"], audioCapabilities: [{contentType: 'audio/mp4;codecs="mp4a.40.2"', robustness: "SW_SECURE_CRYPTO"}]}];
+    await navigator.requestMediaKeySystemAccess("com.widevine.alpha", cfg);
+    out.ok = true;
+  } catch (e) { out.ok = false; out.err = String(e.name); }
+  out.ua = navigator.userAgent;
+  out.hidden = document.hidden;
+  out.visibility = document.visibilityState;
+  report("widevine", out);
+}
+
+let player, deviceId = null, lastPos = 0;
+window.onSpotifyWebPlaybackSDKReady = () => {
+  if (PROBE) { report("sdk_loaded", {ms: ms()}); return; }
+  player = new Spotify.Player({
+    name: "Tunas",
+    volume: 0.5,
+    enableMediaSession: true,
+    getOAuthToken: (cb) => fetch("/token", {headers: H}).then(r => r.json()).then(j => cb(j.token)).catch(() => report("token_fetch_failed")),
+  });
+  player.addListener("ready", ({device_id}) => { deviceId = device_id; report("ready", {ms: ms(), device_id}); });
+  player.addListener("not_ready", () => report("not_ready", {ms: ms()}));
+  for (const e of ["initialization_error", "authentication_error", "account_error", "playback_error"]) {
+    player.addListener(e, ({message}) => report(e, {message}));
+  }
+  player.addListener("autoplay_failed", () => report("autoplay_failed", {ms: ms()}));
+  player.addListener("player_state_changed", (s) => {
+    // flags and numbers only; s.track_window holds titles and is never sent
+    // the song and artist go to the program in memory for the bubble; the program never logs them
+    const cur = s && s.track_window.current_track;
+    report("state", s ? {paused: s.paused, position: s.position, duration: s.duration, has_track: !!cur, loading: s.loading,
+      title: cur ? cur.name : "", artist: cur && cur.artists.length ? cur.artists[0].name : ""} : {null: true});
+  });
+  const tConnect = performance.now();
+  let done = false;
+  player.connect().then(ok => { done = true; report("connect_result", {ok, ms: Math.round(performance.now() - tConnect)}); });
+  setTimeout(() => { if (!done) report("connect_hang", {after_ms: 20000}); }, 20000);
+};
+document.getElementById("go").onclick = () => {
+  if (player) { player.activateElement(); report("activate_element", {ms: ms()}); }
+};
+// commands from the program (SSE): the SDK methods only, no Web API
+const es = new EventSource("/cmds?k=" + encodeURIComponent(KEY));
+es.onmessage = async (m) => {
+  const c = JSON.parse(m.data);
+  if (!player) return;
+  switch (c.cmd) {
+    case "toggle": await player.togglePlay(); break;
+    case "pause": await player.pause(); break;
+    case "resume": await player.resume(); break;
+    case "next": await player.nextTrack(); break;
+    case "prev": await player.previousTrack(); break;
+    case "vol": await player.setVolume(c.value); break;
+    case "state": { const s = await player.getCurrentState(); report("state_probe", s ? {paused: s.paused, position: s.position, has_track: !!s.track_window.current_track} : {null: true}); break; }
+    case "disconnect": player.disconnect(); break;
+    case "mediasession": report("mediasession", {present: "mediaSession" in navigator, state: navigator.mediaSession ? navigator.mediaSession.playbackState : null}); break;
+  }
+};
+widevine();
+setInterval(() => report("beat", {ms: ms(), pos: lastPos}), 60000);
+const s = document.createElement("script");
+s.src = "https://sdk.scdn.co/spotify-player.js";
+s.onerror = () => report("sdk_load_failed");
+document.head.appendChild(s);
+</script>

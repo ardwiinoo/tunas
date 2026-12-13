@@ -31,6 +31,7 @@ type Overlay struct {
 	WaterFn       func()
 	Eco           func() bool
 	OnClickJoke   func(now time.Time)
+	Music         MusicControl
 
 	LoadBubbleSize func() string
 	SaveBubbleSize func(string)

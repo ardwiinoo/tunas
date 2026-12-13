@@ -38,6 +38,7 @@ const (
 	Sedih      Form = "sedih"
 	Bicara     Form = "bicara"      // talking: shown while an answer is typed out
 	BicaraCari Form = "bicara_cari" // talking with a magnifier: the answer came from a web search
+	Menari     Form = "menari"      // swaying to the music (Fase 22, while Spotify plays; not set with /form)
 	Diangkat   Form = "diangkat"    // being carried: the feet dangle, the eyes are wide (Fase 19, while the owner drags the character)
 )
 
