@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 )
 
 // host shows the player page in its own Microsoft Edge window (mode --app, a profile of its
@@ -19,6 +20,30 @@ type host interface {
 type edgeHost struct {
 	dir string
 	cmd *exec.Cmd
+	ws  WindowSystem // nil: the real one (Windows)
+	q   quiet
+}
+
+// ProfileDir is the profile of the player: its own, never the owner's Edge profile (their tabs, favourites and
+// history stay untouched, and the player does not ride on their Edge processes).
+func ProfileDir() string {
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "tunas", "music-profile")
+}
+
+// edgeArgs is the command line of the player window. The flags keep the page running while its window is hidden.
+func edgeArgs(pageURL, profile string, show bool) []string {
+	args := []string{"--app=" + pageURL, "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
+		"--window-size=320,240", "--autoplay-policy=no-user-gesture-required",
+		"--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
+		"--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"}
+	if !show {
+		args = append(args, "--window-position=-32000,-32000")
+	}
+	return args
 }
 
 func findEdge() (string, error) {
@@ -41,27 +66,34 @@ func (h *edgeHost) Start(pageURL string, show bool) error {
 		return err
 	}
 	if h.dir == "" {
-		if h.dir, err = os.MkdirTemp("", "tunas-music-"); err != nil {
+		h.dir = ProfileDir()
+		if err = os.MkdirAll(h.dir, 0o700); err != nil {
 			return err
 		}
 	}
-	args := []string{"--app=" + pageURL, "--user-data-dir=" + h.dir, "--no-first-run", "--no-default-browser-check",
-		"--window-size=320,240", "--autoplay-policy=no-user-gesture-required",
-		"--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"}
-	if !show {
-		args = append(args, "--window-position=-32000,-32000")
+	h.cmd = exec.Command(exe, edgeArgs(pageURL, h.dir, show)...)
+	if err := h.cmd.Start(); err != nil {
+		return err
 	}
-	h.cmd = exec.Command(exe, args...)
-	return h.cmd.Start()
+	if !show { // the window is made off the screen; within a moment it is a hidden tool window
+		ws := h.ws
+		if ws == nil {
+			ws = systemWindows()
+		}
+		if ws != nil {
+			h.q.start(ws, uint32(h.cmd.Process.Pid), 15*time.Millisecond, 20*time.Second)
+		}
+	}
+	return nil
 }
 
-// Stop ends the processes of this profile (our own children: the profile is a temp directory made here).
+// Stop ends the processes of this profile (our own children: the profile is found by its directory).
 func (h *edgeHost) Stop() {
+	h.q.halt()
 	if h.dir == "" {
 		return
 	}
 	killProfile(h.dir)
-	_ = os.RemoveAll(h.dir)
 	h.dir = ""
 	h.cmd = nil
 }

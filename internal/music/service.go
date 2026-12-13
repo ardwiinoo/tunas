@@ -135,8 +135,8 @@ func (s *Service) run() {
 	}
 	if !s.auth.load() {
 		s.log.Info("music: login needed")
-		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", "http://"+Addr+"/login").Start()
-		s.say("Selesaikan login Spotify di browser, satu kali saja.")
+		s.openLogin()
+		s.say("Selesaikan login Spotify di jendela yang terbuka, satu kali saja.")
 		return // the callback starts the host
 	}
 	s.startHost(false)
@@ -720,5 +720,22 @@ func (s *Service) dropAdded(uri string) {
 			s.added = append(s.added[:i:i], s.added[i+1:]...)
 			return
 		}
+	}
+}
+
+// openLogin shows the Spotify login in an app window of the player's own profile (no tabs, no
+// favourites bar, not the owner's Edge profile); it is a window the owner is meant to use, once. The
+// callback closes it and starts the hidden player. Without Edge the default browser is used.
+func (s *Service) openLogin() {
+	s.mu.Lock()
+	if s.host != nil {
+		s.host.Stop()
+	}
+	h := s.mk()
+	s.host, s.showing = h, true
+	s.mu.Unlock()
+	if err := h.Start("http://"+Addr+"/login", true); err != nil {
+		s.log.Warn("music login window failed, the default browser is used", "err", err.Error())
+		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", "http://"+Addr+"/login").Start()
 	}
 }
