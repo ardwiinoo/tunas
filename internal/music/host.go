@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -100,7 +101,22 @@ func (h *edgeHost) Start(pageURL string, show bool) error {
 			return err
 		}
 	}
-	h.cmd = exec.Command(exe, append(edgeArgsWith(pageURL, h.dir, show, !h.off["memflags"]), h.extra...)...)
+	if h.off == nil {
+		h.off = offFromEnv(os.Getenv("TUNAS_MUSIC_OFF"))
+	}
+	args := edgeArgsWith(pageURL, h.dir, show, !h.off["memflags"])
+	drop := map[string]string{"ext": "--disable-extensions", "sync": "--disable-sync", "limit": "--renderer-process-limit=1"}
+	kept := args[:0:0]
+	for _, a := range args {
+		skip := false
+		for k, flag := range drop {
+			skip = skip || (h.off[k] && a == flag)
+		}
+		if !skip {
+			kept = append(kept, a)
+		}
+	}
+	h.cmd = exec.Command(exe, append(kept, h.extra...)...)
 	if err := h.cmd.Start(); err != nil {
 		return err
 	}
@@ -157,4 +173,16 @@ func killProfile(dir string) {
 	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
 	cmd.Env = append(os.Environ(), "TUNAS_MUSIC_DIR="+dir)
 	_ = cmd.Run()
+}
+
+// offFromEnv reads TUNAS_MUSIC_OFF, a comma list that switches parts of the player off to find which one
+// silences it: memflags, ext, sync, limit, guard, job. Unset in normal use.
+func offFromEnv(v string) map[string]bool {
+	m := map[string]bool{}
+	for _, f := range strings.Split(v, ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			m[f] = true
+		}
+	}
+	return m
 }
