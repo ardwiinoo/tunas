@@ -99,7 +99,7 @@ func newSvc(t *testing.T) (*Service, *bytes.Buffer, *fakeHost, *[]string) {
 	t.Helper()
 	var logs bytes.Buffer
 	a := newAuth("cid", "http://"+Addr+"/callback", secret.Store{Path: filepath.Join(t.TempDir(), "t.bin"), P: fakeProt{}})
-	s := New(Config{ClientID: "cid", IdleClose: time.Minute}, a, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	s := New(Config{ClientID: "cid", IdleClose: time.Minute, Mode: ModeBrowser}, a, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	fh := &fakeHost{}
 	s.mk = func() host { return fh }
 	s.key = "K"
@@ -261,7 +261,7 @@ func TestControlsGoToThePageAsCommands(t *testing.T) {
 func TestContinueNeedsAReadyDevice(t *testing.T) {
 	s, _, _, said := newSvc(t)
 	s.Continue(context.Background())
-	if len(*said) != 1 || *said == nil || !strings.Contains((*said)[0], "belum siap") {
+	if len(*said) != 1 || *said == nil || !strings.Contains((*said)[0], "belum terbuka") {
 		t.Fatalf("%v", *said)
 	}
 }
@@ -540,7 +540,7 @@ func TestCommandFlowSearchPlayQueue(t *testing.T) {
 
 func TestPlayWithoutADeviceAndMappedErrors(t *testing.T) {
 	s, _, _, _ := newSvc(t)
-	if m := s.Play(context.Background(), "spotify:track:1"); !strings.Contains(m, "belum siap") {
+	if m := s.Play(context.Background(), "spotify:track:1"); !strings.Contains(m, "belum terbuka") {
 		t.Fatalf("%q", m)
 	}
 	for status, code := range map[int]string{200: "", 204: "", 401: ErrAuth, 403: ErrNoPremium, 404: ErrNoDevice, 429: ErrQuota, 500: ErrNetwork} {

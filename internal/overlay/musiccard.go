@@ -18,10 +18,10 @@ import (
 // into these units before it is tested.
 const (
 	MuW        = 330.0
-	MuH        = 436.0
+	MuH        = 398.0
 	muPad      = 10.0
-	muResults  = 5 // rows of search results
-	muQueue    = 5 // rows of the queue
+	muResults  = 4 // rows of search results
+	muQueue    = 4 // rows of the queue
 	muResultH  = 20.0
 	muQueueH   = 18.0
 	muMaxDraft = 80
@@ -443,7 +443,7 @@ func (c *MusicCard) hit(x, y float64) muHit {
 		return muHit{}
 	case l.ConnectBtn.Contains(x, y):
 		if conn.Kind == music.ConnOn || conn.Kind == music.ConnConnecting {
-			return muHit{Req: MuReq{Kind: MuDisconnect}}
+			return muHit{} // connected: there is nothing to press here (the tray has Putuskan)
 		}
 		return muHit{Req: MuReq{Kind: MuConnect}}
 	case l.SearchBox.Contains(x, y):

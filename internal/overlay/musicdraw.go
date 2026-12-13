@@ -120,10 +120,10 @@ func DrawMusic(c *Canvas, card *MusicCard, cover *ImageCard, face font.Face, mea
 	switch {
 	case snap.Conn.Kind == music.ConnLogin:
 		btnText = muTxtLogin
-	case snap.Conn.Kind == music.ConnOn || snap.Conn.Kind == music.ConnConnecting:
-		btnText = muTxtDisconnect
 	}
-	button(c, face, measure, s, l.ConnectBtn.shift(ox, oy), btnText)
+	if snap.Conn.Kind != music.ConnOn && snap.Conn.Kind != music.ConnConnecting { // connected: no button, the head is only the state
+		button(c, face, measure, s, l.ConnectBtn.shift(ox, oy), btnText)
+	}
 	x, y, w, h = at(l.CloseBtn)
 	iconClose(c, x, y, w, h, s, muInk)
 

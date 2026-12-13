@@ -36,6 +36,12 @@ type Status struct {
 	AudioGaveUp bool       // the repairs did not help: the card offers "Sambungkan ulang"
 }
 
+// The two ways to play: the Spotify app controlled through the Web API (default), or the SDK in a window of Edge.
+const (
+	ModeApp     = "app"
+	ModeBrowser = "browser"
+)
+
 // Error codes (the log holds these, never a title).
 const (
 	ErrNoPremium   = "bukan_premium"
@@ -72,7 +78,7 @@ func Message(code string) string {
 	case ErrQuota:
 		return "Kuota Spotify habis untuk sementara. Coba lagi nanti."
 	case ErrNoDevice:
-		return "Perangkat Tunas belum siap. Tunggu sebentar lalu coba lagi."
+		return "Spotify belum terbuka. Buka aplikasi Spotify di laptop lalu coba lagi."
 	}
 	return "Musik bermasalah. Coba sambungkan lagi."
 }

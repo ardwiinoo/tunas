@@ -34,13 +34,23 @@ type Config struct {
 	Animate   bool
 	Handoff   time.Duration // the last seconds of a song in which the next one goes to Spotify (default 12 s)
 	WhenEmpty string        // WhenEmptyStop (default) or WhenEmptyContinue: what happens when the queue of Tunas is empty
+	// Mode is ModeApp (default: Tunas controls the Spotify app through the Web API) or ModeBrowser (the Web Playback
+	// SDK in a window of Edge, the way of 22a-22g).
+	Mode string
 }
 
 // Service is the player. All of its methods may be called from any goroutine.
 type Service struct {
-	qNoNext      bool      // the queue read was only copies of the playing song (guarded by qmu)
-	qRepeatTrack bool      // the queue read was the repeat of one song (guarded by qmu)
-	repeatAt     time.Time // the last GET /me/player for repeat (guarded by qmu)
+	remote       bool          // ModeApp: no browser host, the Web API controls the Spotify app
+	stopRemote   chan struct{} // ends remoteLoop
+	nudge        chan struct{} // ask remoteLoop to read the player now
+	volHold      time.Time     // until then the volume read from Spotify does not overwrite the one just set here
+	devAt        time.Time     // the last read of the device list
+	launched     time.Time     // when the Spotify app was last started by Tunas
+	launch       func()        // starts the Spotify app (tests: a fake)
+	qNoNext      bool          // the queue read was only copies of the playing song (guarded by qmu)
+	qRepeatTrack bool          // the queue read was the repeat of one song (guarded by qmu)
+	repeatAt     time.Time     // the last GET /me/player for repeat (guarded by qmu)
 	repeatWas    bool
 	retrying     bool                // an automatic reconnect is waiting (maybeRetry)
 	retrySleep   func(time.Duration) // tests: no real waiting
@@ -107,7 +117,7 @@ func New(cfg Config, a *auth, log *slog.Logger) *Service {
 	if cfg.WhenEmpty == "" {
 		cfg.WhenEmpty = WhenEmptyStop
 	}
-	return &Service{cfg: cfg, log: log, auth: a, now: time.Now, vol: -1, mk: func() host { return &edgeHost{} },
+	return &Service{remote: cfg.Mode != ModeBrowser, nudge: make(chan struct{}, 1), launch: launchSpotify, cfg: cfg, log: log, auth: a, now: time.Now, vol: -1, mk: func() host { return &edgeHost{} },
 		api: "https://api.spotify.com/v1", audio: newAudioWatch(), stats: newAPIStats(), cmds: map[chan string]bool{}, covers: NewCovers(), fetch: safeCover}
 }
 
@@ -258,6 +268,10 @@ func (s *Service) serve() error {
 }
 
 func (s *Service) startHost(show bool) {
+	if s.remote {
+		s.startRemote()
+		return
+	}
 	s.mu.Lock()
 	old := s.host
 	s.host = nil
@@ -284,8 +298,8 @@ func (s *Service) startHost(show bool) {
 // Close shuts the host and the server: the agent is back to what it was before music.
 func (s *Service) Close() {
 	s.mu.Lock()
-	h, srv, stop := s.host, s.srv, s.stopIdle
-	s.host, s.srv, s.stopIdle, s.showing = nil, nil, nil, false
+	h, srv, stop, rstop := s.host, s.srv, s.stopIdle, s.stopRemote
+	s.host, s.srv, s.stopIdle, s.stopRemote, s.showing = nil, nil, nil, nil, false
 	s.deviceID = ""
 	s.results, s.hasNP, s.np = nil, false, NowPlaying{} // nothing about songs is kept
 	s.tq.Reset()
@@ -298,6 +312,9 @@ func (s *Service) Close() {
 	s.qmu.Unlock()
 	if stop != nil {
 		close(stop)
+	}
+	if rstop != nil {
+		close(rstop)
 	}
 	if h != nil {
 		h.Stop()
@@ -410,6 +427,9 @@ func (s *Service) idleLoop(stop chan struct{}) {
 // ---- controls: SDK methods, no Web API ----
 
 func (s *Service) send(cmd map[string]any) bool {
+	if s.remote {
+		return s.remoteSend(cmd)
+	}
 	b, _ := json.Marshal(cmd)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -647,6 +667,12 @@ func (s *Service) event(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad", 400)
 		return
 	}
+	s.handleEvent(e)
+}
+
+// handleEvent applies one report of the player: from the page of the browser host, or made by remoteLoop from the
+// answer of the Web API (the same names and fields, so there is one state machine).
+func (s *Service) handleEvent(e pageEvent) {
 	attrs := []any{"event", e.Name}
 	for _, k := range safeFields {
 		if v, ok := e.Data[k]; ok {
@@ -812,7 +838,9 @@ func (s *Service) call(ctx context.Context, method, path string, q url.Values, b
 		s.holdTil = s.now().Add(wait)
 		s.mu.Unlock()
 	}
-	s.log.Info("music api", "endpoint", method+" "+path, "status", resp.StatusCode, "calls_last_hour", n)
+	if !(method == http.MethodGet && (path == "/me/player" || path == "/me/player/devices") && (resp.StatusCode == 200 || resp.StatusCode == 204)) {
+		s.log.Info("music api", "endpoint", method+" "+path, "status", resp.StatusCode, "calls_last_hour", n) // the poll of the player is not logged
+	}
 	return resp.StatusCode, b, nil
 }
 
@@ -905,6 +933,9 @@ func (s *Service) device() (string, bool) {
 // Play plays one track on Tunas. Returns the message for the owner ("" = done).
 func (s *Service) Play(ctx context.Context, uri string) string {
 	id, ok := s.deviceOrTaken()
+	if !ok && s.remote {
+		id, ok = s.wakeDevice(ctx)
+	}
 	if !ok {
 		return Message(ErrNoDevice)
 	}
@@ -919,7 +950,7 @@ func (s *Service) Play(ctx context.Context, uri string) string {
 // last seconds of the one that plays (see queueTick), so that everything before that can still be removed.
 // When nothing plays and nothing waits there is no queue to wait in: the song starts at once.
 func (s *Service) Queue(ctx context.Context, tr Track) string {
-	if _, ok := s.device(); !ok {
+	if _, ok := s.device(); !ok && !(s.remote && s.wakeOK(ctx)) {
 		return Message(ErrNoDevice)
 	}
 	s.mu.Lock()

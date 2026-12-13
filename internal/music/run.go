@@ -73,7 +73,7 @@ const notConnected = "Musik belum tersambung. Ketik /connect dulu."
 
 // firstResult is the first hit of a search text.
 func (s *Service) firstResult(ctx context.Context, text string) (Track, string) {
-	if _, ok := s.device(); !ok {
+	if _, ok := s.device(); !ok && !(s.remote && s.wakeOK(ctx)) {
 		s.Connect(false)
 		return Track{}, "Menyambung ke Spotify dulu. Ulangi perintahnya sebentar lagi."
 	}

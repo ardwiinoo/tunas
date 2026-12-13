@@ -50,6 +50,8 @@ type AgentMusic struct {
 	HandoffSeconds int `yaml:"handoff_seconds"`
 	// WhenEmpty is what happens when the queue of Tunas is empty and the song ends: "stop" or "continue" (what Spotify plays next).
 	WhenEmpty string `yaml:"when_empty"`
+	// Mode is "app" (default: Tunas controls the Spotify app through the Web API) or "browser" (the SDK in a window of Edge).
+	Mode string `yaml:"mode"`
 }
 
 // AgentSpotify is the local Spotify setting (Fase 22). The Client ID is not a secret, but it
@@ -221,7 +223,7 @@ func DefaultAgent() *Agent {
 		Jokes:      AgentJokes{MaxPerDay: 8, ClickOneIn: 4},
 		Privacy:    DefaultPrivacy(),
 		Spotify:    AgentSpotify{IdleCloseMin: 15},
-		Music:      AgentMusic{Announce: "auto", NPSeconds: 6, Artwork: true, HandoffSeconds: 12, WhenEmpty: "stop"},
+		Music:      AgentMusic{Announce: "auto", NPSeconds: 6, Artwork: true, HandoffSeconds: 12, WhenEmpty: "stop", Mode: "app"},
 		Ambient: AgentAmbient{QuietStart: "22:00", QuietEnd: "06:00", BudgetLow: 3, BudgetMid: 8, BudgetHigh: 15,
 			DNDApps:             []string{"Zoom.exe", "Teams.exe", "ms-teams.exe", "Webex.exe", "CiscoCollabHost.exe", "obs64.exe", "obs32.exe", "POWERPNT.EXE:slideshow"},
 			ReminderHoldMinutes: 30},
@@ -273,6 +275,9 @@ func (c *Agent) Validate() error {
 	}
 	if n := c.Music.HandoffSeconds; n < 3 || n > 60 {
 		errs = append(errs, errors.New("music.handoff_seconds must be 3..60"))
+	}
+	if m := c.Music.Mode; m != "app" && m != "browser" {
+		errs = append(errs, errors.New("music.mode must be app or browser"))
 	}
 	if w := c.Music.WhenEmpty; w != "stop" && w != "continue" {
 		errs = append(errs, errors.New("music.when_empty must be stop or continue"))

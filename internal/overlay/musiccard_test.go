@@ -153,8 +153,8 @@ func TestKeyboardMapInEveryState(t *testing.T) {
 	if r.Kind != MuSearch || r.Text != "kopi senja" || c.State != MuSearching {
 		t.Fatalf("%+v", r)
 	}
-	c.SetResults(rows(7), "") // at most five
-	if len(c.Results) != 5 || c.State != MuResults {
+	c.SetResults(rows(7), "") // at most four
+	if len(c.Results) != muResults || c.State != MuResults {
 		t.Fatalf("results %d state %d", len(c.Results), c.State)
 	}
 	// Down moves into the list, then down the rows, never past the last
@@ -165,10 +165,10 @@ func TestKeyboardMapInEveryState(t *testing.T) {
 	for i := 0; i < 9; i++ {
 		c.Key(MuDown)
 	}
-	if c.Sel != 4 {
+	if c.Sel != muResults-1 {
 		t.Fatalf("sel %d", c.Sel)
 	}
-	if r := c.Key(MuEnter); r.Kind != MuPlay || r.Row.Title != "TE" {
+	if r := c.Key(MuEnter); r.Kind != MuPlay || r.Row.Title != "TD" {
 		t.Fatalf("Enter in the list: %+v", r)
 	}
 	for i := 0; i < 9; i++ {
@@ -302,9 +302,9 @@ func TestClicksOnEveryButtonOnEveryScale(t *testing.T) {
 			r    Rect
 			want MuReqKind
 		}{
-			"close": {l.CloseBtn, MuClose}, "disconnect": {l.ConnectBtn, MuDisconnect},
-			"prev": {l.Prev, MuPrev}, "toggle": {l.Toggle, MuToggle}, "next": {l.Next, MuNext},
-			"volume": {l.VolBar, MuVolume}, "row1": {l.Rows[0], MuPlay}, "row5": {l.Rows[4], MuPlay},
+			"close": {l.CloseBtn, MuClose},
+			"prev":  {l.Prev, MuPrev}, "toggle": {l.Toggle, MuToggle}, "next": {l.Next, MuNext},
+			"volume": {l.VolBar, MuVolume}, "row1": {l.Rows[0], MuPlay}, "row4": {l.Rows[3], MuPlay},
 			"add3": {l.AddBtns[2], MuAdd},
 		} {
 			if got := click(tc.r); got.Kind != tc.want {
@@ -357,7 +357,7 @@ func TestClicksOnEveryButtonOnEveryScale(t *testing.T) {
 }
 
 func TestConnectButtonMeansWhatTheStateSays(t *testing.T) {
-	for kind, want := range map[music.ConnKind]MuReqKind{music.ConnOff: MuConnect, music.ConnConnecting: MuDisconnect, music.ConnOn: MuDisconnect,
+	for kind, want := range map[music.ConnKind]MuReqKind{music.ConnOff: MuConnect, music.ConnConnecting: MuNone, music.ConnOn: MuNone,
 		music.ConnLogin: MuConnect, music.ConnError: MuConnect} {
 		c := NewMusicCard()
 		c.Update(MusicSnap{Conn: music.Conn{Kind: kind, Login: kind == music.ConnLogin}})
@@ -374,7 +374,10 @@ func TestLayoutIsInsideTheCardAndTheButtonsDoNotOverlap(t *testing.T) {
 	all := map[string]Rect{"conn": l.ConnectBtn, "close": l.CloseBtn, "box": l.SearchBox, "sbtn": l.SearchBtn, "cover": l.Cover,
 		"bar": l.Bar, "prev": l.Prev, "toggle": l.Toggle, "next": l.Next, "vol": l.VolBar, "qlabel": l.QueueLabel, "more": l.QueueMore}
 	for i := range l.Rows {
-		all["row"+string(rune('0'+i))], all["add"+string(rune('0'+i))], all["q"+string(rune('0'+i))] = l.Rows[i], l.AddBtns[i], l.QueueRows[i]
+		all["row"+string(rune('0'+i))], all["add"+string(rune('0'+i))] = l.Rows[i], l.AddBtns[i]
+	}
+	for i := range l.QueueRows {
+		all["q"+string(rune('0'+i))] = l.QueueRows[i]
 	}
 	for n, r := range all {
 		if r.X < 0 || r.Y < 0 || r.X+r.W > MuW || r.Y+r.H > MuH {

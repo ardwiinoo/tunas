@@ -28,7 +28,7 @@ type musicControl struct {
 func newMusic(cfg *config.Agent, a *agent.Agent, ov *overlay.Overlay, log *slog.Logger) (*music.Service, overlay.MusicControl) {
 	st := secret.Store{Path: filepath.Join(appDir("APPDATA", os.UserConfigDir), "spotify.bin"), P: secret.Default()}
 	svc := music.New(music.Config{ClientID: cfg.Spotify.ClientID, IdleClose: time.Duration(cfg.Spotify.IdleCloseMin) * time.Minute,
-		Handoff: time.Duration(cfg.Music.HandoffSeconds) * time.Second, WhenEmpty: cfg.Music.WhenEmpty}, music.NewAuth(cfg.Spotify.ClientID, st), log)
+		Handoff: time.Duration(cfg.Music.HandoffSeconds) * time.Second, WhenEmpty: cfg.Music.WhenEmpty, Mode: cfg.Music.Mode}, music.NewAuth(cfg.Spotify.ClientID, st), log)
 	svc.Notify = func(t string) { ov.Say(t, 9*time.Second) }
 	overlay.MusicFrames.OnSlow = func(part string, ms int) { log.Info("music card slow frame", "part", part, "ms", ms) } // no text of the card
 	musicStatus = func(ctx context.Context) string {
