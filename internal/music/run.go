@@ -117,8 +117,8 @@ func (s *Service) Run(ctx context.Context, c Cmd) string {
 		return Help
 	case KNow:
 		return s.nowText()
-	case KPanel:
-		return s.Panel(ctx)
+	case KPanel: // the card opens in the overlay; a caller without a card gets the song
+		return s.nowText()
 	case KSearch:
 		if _, ok := s.device(); !ok {
 			s.Connect(false)
@@ -297,6 +297,23 @@ func (s *Service) QueueView(ctx context.Context) string {
 	return FormatQueue(cur, rows, "")
 }
 
+// QueueRows is the queue for the card: the songs after the one playing (never the one playing), from
+// Spotify when it lets the app read it, else the local list of /add with local true.
+func (s *Service) QueueRows(ctx context.Context) (rows []Track, local bool, ok bool) {
+	if !s.connected() {
+		return nil, false, false
+	}
+	status, b, err := s.call(ctx, http.MethodGet, "/me/player/queue", nil, nil)
+	if err == nil && status == http.StatusOK {
+		if _, r, parsed := ParseQueue(b); parsed {
+			return r, false, true
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Track(nil), s.added...), true, true
+}
+
 func (s *Service) localQueue() string {
 	s.mu.Lock()
 	rows := append([]Track(nil), s.added...)
@@ -340,18 +357,4 @@ func ParseQueue(b []byte) (cur *Track, rows []Track, ok bool) {
 		rows = append(rows, conv(i))
 	}
 	return cur, rows, true
-}
-
-// Panel is the text of "/musik" and of "Buka panel musik": the head with the state of the
-// connection, the song that plays and the queue.
-func (s *Service) Panel(ctx context.Context) string {
-	st := s.Status()
-	head := "Musik · " + ConnLine(st).String()
-	out := head + "\n" + s.nowText()
-	if st.State == Siap || st.State == Memutar || st.State == Jeda {
-		out += "\n" + s.QueueView(ctx)
-	} else if st.State == Mati {
-		out += "\nKetik /connect untuk menyambung."
-	}
-	return out
 }

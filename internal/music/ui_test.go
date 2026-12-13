@@ -72,33 +72,34 @@ func TestTrackChangeAnnouncesOnceAfterTheDebounce(t *testing.T) {
 	}
 }
 
-func TestConnLineEveryStateHasTextAndIcon(t *testing.T) {
+func TestConnLineEveryStateHasTextAndShape(t *testing.T) {
 	cases := []struct {
 		st    Status
 		text  string
+		kind  ConnKind
 		login bool
 	}{
-		{Status{State: Mati}, "Terputus", false},
-		{Status{State: Mulai}, "Menghubungkan", false},
-		{Status{State: Siap}, "Terhubung", false},
-		{Status{State: Memutar}, "Terhubung", false},
-		{Status{State: Jeda}, "Terhubung", false},
-		{Status{State: Galat, Code: ErrAuth, NeedLogin: true}, "Perlu masuk", true},
-		{Status{State: Galat, Code: ErrNetwork}, "Galat: Jaringan putus", false},
+		{Status{State: Mati}, "Terputus", ConnOff, false},
+		{Status{State: Mulai}, "Menghubungkan", ConnConnecting, false},
+		{Status{State: Siap}, "Terhubung", ConnOn, false},
+		{Status{State: Memutar}, "Terhubung", ConnOn, false},
+		{Status{State: Jeda}, "Terhubung", ConnOn, false},
+		{Status{State: Galat, Code: ErrAuth, NeedLogin: true}, "Perlu masuk", ConnLogin, true},
+		{Status{State: Galat, Code: ErrNetwork}, "Galat: Jaringan putus", ConnError, false},
 	}
-	icons := map[string]bool{}
+	kinds := map[ConnKind]bool{}
 	for _, c := range cases {
 		l := ConnLine(c.st)
-		if !strings.HasPrefix(l.Text, c.text) || l.Icon == "" || l.Login != c.login {
+		if !strings.HasPrefix(l.Text, c.text) || l.Kind != c.kind || l.Login != c.login {
 			t.Errorf("%+v → %+v", c.st, l)
 		}
-		icons[l.Icon] = true
+		kinds[l.Kind] = true
 	}
 	if !ConnLine(Status{State: Mulai}).Connecting || ConnLine(Status{State: Siap}).Connecting {
 		t.Error("connecting flag")
 	}
-	if len(icons) < 5 {
-		t.Errorf("the states share icons: %v", icons)
+	if len(kinds) != 5 {
+		t.Errorf("the states share shapes: %v", kinds)
 	}
 }
 
@@ -132,7 +133,7 @@ func TestFormatQueueRows(t *testing.T) {
 		if want.more == "" && strings.Contains(out, "dan ") {
 			t.Errorf("%d rows: %q", n, out)
 		}
-		if !strings.HasPrefix(out, "▶ Now · X") || strings.Contains(out, "L9") {
+		if !strings.HasPrefix(out, "Sekarang: Now · X") || strings.Contains(out, "L9") {
 			t.Errorf("%d rows: %q", n, out)
 		}
 	}
@@ -166,7 +167,7 @@ func TestQueueViewUsesSpotifyOrTheLocalList(t *testing.T) {
 	s.auth.tok = tokens{Access: "TOK", Refresh: "R", Expires: time.Now().Add(time.Hour)}
 	s.state, s.deviceID = Siap, "dev1"
 	ctx := context.Background()
-	if out := s.Slash(ctx, "queue", ""); !strings.Contains(out, "▶ Sekarang · P") || !strings.Contains(out, "1. Satu · Q") || strings.Contains(out, "tidak bisa dibaca") {
+	if out := s.Slash(ctx, "queue", ""); !strings.Contains(out, "Sekarang: Sekarang · P") || !strings.Contains(out, "1. Satu · Q") || strings.Contains(out, "tidak bisa dibaca") {
 		t.Fatalf("api queue: %q", out)
 	}
 	s.Slash(ctx, "search", "kopi senja")
