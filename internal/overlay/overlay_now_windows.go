@@ -30,11 +30,8 @@ func (o *Overlay) drainNow(now time.Time) {
 	for {
 		select {
 		case m := <-o.nowCh:
-			if m.force {
-				o.nowPend = &m
-				continue
-			}
-			o.offerNow(m, now)
+			// a card that cannot be shown now waits for the character (a newer song replaces it)
+			o.nowPend, o.nowPendSince = &m, time.Time{}
 		default:
 			if m := o.nowPend; m != nil {
 				if o.offerNow(*m, now) || now.Sub(o.nowPendAt(m, now)) > nowWait {

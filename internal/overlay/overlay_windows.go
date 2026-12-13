@@ -246,18 +246,7 @@ type Overlay struct {
 	waterCh      chan struct{}
 	imgCh        chan jokeImgMsg // pictures of a joke waiting for the UI thread (Fase 14b)
 	jokeImg      JokeImage       // the picture that is up (UI thread only); the now-playing card is one too
-	mc           *MusicCard      // the music card that is up (UI thread only; Fase 22e)
-	muCh         chan muResult   // finished requests of the music card
-	mcCover      *ImageCard      // its cover picture
-	mcCoverURL   string          // the address that picture is for (never logged)
-	mcTitle      string          // the song the queue was read for (memory only)
-	mcQueue      []MusicRow      // the queue shown on it
-	mcNote       string
-	mcSig        string // what was drawn last (a change draws it again)
-	mcTickAt     time.Time
-	mcQueueAt    time.Time
-	mcGate       ActionGate  // one click, one action
-	nowCh        chan nowMsg // now-playing cards waiting for the UI thread (Fase 22d)
+	nowCh        chan nowMsg     // now-playing cards waiting for the UI thread (Fase 22d)
 	nowPendSince time.Time
 	nowPend      *nowMsg // a forced card (/np) waiting for the bubble in front of it to end
 
@@ -358,7 +347,7 @@ func New(cfg config.AgentOverlay, chat ChatAPI, log *slog.Logger) (*Overlay, err
 	return &Overlay{
 		cfg: cfg, log: log, chat: chat, renderer: Procedural{},
 		formCh: make(chan forms.Output, 8), replyCh: make(chan chatResult, 1),
-		wlCh: make(chan agent.WorklogEvent, 4), wlResCh: make(chan worklogResult, 1), calCh: make(chan calResult, 4), tegurCh: make(chan string, 2), choiceCh: make(chan ChoiceAsk, 4), chatCh: make(chan string, 2), sayCh: make(chan sayMsg, 2), waterCh: make(chan struct{}, 2), imgCh: make(chan jokeImgMsg, 1), nowCh: make(chan nowMsg, 1), muCh: make(chan muResult, 8),
+		wlCh: make(chan agent.WorklogEvent, 4), wlResCh: make(chan worklogResult, 1), calCh: make(chan calResult, 4), tegurCh: make(chan string, 2), choiceCh: make(chan ChoiceAsk, 4), chatCh: make(chan string, 2), sayCh: make(chan sayMsg, 2), waterCh: make(chan struct{}, 2), imgCh: make(chan jokeImgMsg, 1), nowCh: make(chan nowMsg, 1),
 		measure: Measurer(mf), scale: 1, visibleMs: visibleTick,
 	}, nil
 }
@@ -506,10 +495,6 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			o.sync(now)
 			return 0
 		}
-		if o.mc != nil { // the hotkey closes the music card
-			o.closeMusic(now)
-			return 0
-		}
 		if o.cal != nil { // the hotkey closes the calendar
 			o.closeCalendar(now)
 			return 0
@@ -536,10 +521,6 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			o.lcalKeyDown(wp, now)
 			return 0
 		}
-		if o.mc != nil {
-			o.musicKeyDown(wp, lp&(1<<30) != 0, now)
-			return 0
-		}
 		if o.cal != nil {
 			o.calKeyDown(wp, now)
 			return 0
@@ -558,27 +539,12 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			o.sync(now)
 		}
 	case wmMouseWheel:
-		if o.mc != nil {
-			o.mc.Wheel(int(int16(wp>>16)) / 120)
-			o.mcSig = ""
-			o.sync(now)
-			return 0
-		}
 		if o.p.Visible() {
 			o.p.ScrollBy(int(int16(wp>>16)) / 120 * 3)
 			o.sync(now)
 			return 0
 		}
 	case wmMouseMove:
-		if o.mc != nil {
-			if o.mc.Dragging() {
-				o.musicDrag(lp, now)
-			} else if x, y := o.musicPointer(lp); o.mc.Hover(x, y) { // the × of the row under the pointer shows
-				o.mcSig = ""
-				o.render(now)
-			}
-			return 0
-		}
 		o.mouseMove(lp, now)
 		return 0
 	case wmMouseLeave:
@@ -605,11 +571,6 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		}
 		return 0
 	case wmLButtonUp:
-		if o.mc != nil {
-			o.musicClickUp(lp, now)
-			pReleaseCapture.Call() //nolint:errcheck
-			return 0
-		}
 		if o.drag != nil {
 			o.endDrag(now, true)
 			return 0
@@ -619,13 +580,6 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			return 0
 		}
 	case wmLButtonDown:
-		if o.mc != nil { // a click on the music card: its buttons, the rows, the bars
-			o.musicClick(lp, now)
-			if o.mc != nil && o.mc.Dragging() {
-				pSetCapture.Call(hwnd) //nolint:errcheck // the volume bar is dragged outside the card too
-			}
-			return 0
-		}
 		if o.cal == nil && !o.jokeImg.Active() && o.clickHit(lp) == HitGrip { // the grip: a drag, or a click that does nothing
 			o.beginDrag(now)
 			return 0
@@ -661,7 +615,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		}
 		return 0
 	case wmMouseActivate:
-		if !o.p.KeysWanted() && o.cal == nil && o.mc == nil && o.keyMove == nil && o.lcal == nil {
+		if !o.p.KeysWanted() && o.cal == nil && o.keyMove == nil && o.lcal == nil {
 			return maNoActivate // clicking Tunas must not steal focus
 		}
 	case wmTray:
@@ -685,10 +639,6 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 }
 
 func (o *Overlay) onChar(u uint16, repeat bool, now time.Time) {
-	if o.mc != nil {
-		o.musicChar(u, repeat, now)
-		return
-	}
 	if o.cal != nil {
 		o.calChar(u, now)
 		return
@@ -760,12 +710,6 @@ func (o *Overlay) onChar(u uint16, repeat bool, now time.Time) {
 	case u == 0x08:
 		o.p.Backspace(now)
 	case u == 0x0D:
-		if IsMusicCommand(o.p.Draft) { // /music opens the music card
-			o.p.Draft = ""
-			o.p.CancelInput(now)
-			o.openMusic(now)
-			return
-		}
 		if IsCalCommand(o.p.Draft) { // /cal opens the calendar card
 			o.p.Draft = ""
 			o.p.CancelInput(now)
@@ -798,11 +742,8 @@ func (o *Overlay) ask(ctx context.Context, cancel context.CancelFunc, req int, t
 	if cmd, args, ok := SlashCommand(text); ok && music.IsSlash(cmd) {
 		reply := "Musik belum diatur: isi spotify.client_id di config agen (lihat DEPLOY)."
 		if o.Music != nil {
-			o.log.Info("music command", "cmd", cmd) // the name only: never the arguments
-			reply = o.Music.Slash(ctx, cmd, args)   // never goes to the LLM: a search text is not sent anywhere but Spotify
-			if cmd == "np" || cmd == "nowplaying" {
-				o.Music.Do(CmdMusicNow) // the card follows the text, when the bubble in front of it has ended
-			}
+			reply = o.Music.Slash(ctx, cmd, args) // never goes to the LLM
+			o.Music.Do(CmdMusicNow)               // the card follows the text, when the bubble in front of it has ended
 		}
 		res := chatResult{req: req, reply: reply}
 		select {
@@ -913,8 +854,6 @@ func (o *Overlay) tick(now time.Time) {
 	o.drainSay(now)
 	o.drainJoke(now)
 	o.drainNow(now)
-	o.drainMusic(now)
-	o.tickMusic(now)
 	o.tickJokeImage(now)
 	o.tickDrag(now)
 	o.tickMove(now)
@@ -932,14 +871,14 @@ func (o *Overlay) tick(now time.Time) {
 
 // sync applies the presenter state: show/hide, timer rate, and redraw.
 func (o *Overlay) sync(now time.Time) {
-	want := o.p.Visible() || o.cal != nil || o.mc != nil || o.jokeImg.Active() || o.idleCharacter() || o.keyMove != nil || o.mdrag != nil || o.lcal != nil
+	want := o.p.Visible() || o.cal != nil || o.jokeImg.Active() || o.idleCharacter() || o.keyMove != nil || o.mdrag != nil || o.lcal != nil
 	if want != o.shown {
 		o.shown = want
 		o.visible.Store(o.shown)
 		if o.shown {
 			o.place()
 			cmd := uintptr(swShowNoActive)
-			if o.p.Typing() || o.cal != nil || o.mc != nil {
+			if o.p.Typing() || o.cal != nil {
 				cmd = swShow
 			}
 			o.render(now)                                                                          // content first, then show: no flash of stale frame
@@ -953,9 +892,6 @@ func (o *Overlay) sync(now time.Time) {
 		return
 	}
 	if o.shown {
-		if o.mc != nil { // the music card draws itself in tickMusic, four times a second at most
-			return
-		}
 		if o.jokeImg.Active() { // a picture does not move: draw it again only now and then (a moving line: up to 20 a second)
 			every := stillFrameInterval
 			if c := o.jokeImg.Card(); c != nil && c.Moving != nil && c.Moving(now) {
@@ -1107,9 +1043,6 @@ func (o *Overlay) fitWindow(now time.Time, txt string, compact bool) {
 	switch {
 	case o.cal != nil:
 		o.plan.Reset() // the calendar card is made for the basic window
-	case o.mc != nil:
-		needW, needH = MusicNeed()
-		up = true
 	case o.jokeImg.Active():
 		needW, needH = o.jokeImg.Card().Need()
 		up = true
@@ -1121,7 +1054,7 @@ func (o *Overlay) fitWindow(now time.Time, txt string, compact bool) {
 		up = true
 	}
 	below := false
-	if needH > CharH && o.cal == nil && o.mc == nil && !o.jokeImg.Active() { // the room the bubble needs decides if it goes below the character
+	if needH > CharH && o.cal == nil && !o.jokeImg.Active() { // the room the bubble needs decides if it goes below the character
 		below = o.anchor.Below(o.workW, o.workH, needH-CharH)
 	}
 	maxW, maxH := o.anchor.MaxWindow(o.workW, o.workH)
@@ -1141,10 +1074,6 @@ func (o *Overlay) render(now time.Time) {
 	}
 	txt, compact := o.p.WaitLayout()
 	o.fitWindow(now, txt, compact)
-	if o.mc != nil { // the music card replaces the character and the bubble, as the calendar does
-		o.drawMusic(now)
-		return
-	}
 	if o.jokeImg.Active() { // a joke picture replaces the character and the bubble
 		if c := o.jokeImg.Card(); c.Scale != o.scale { // the screen changed under it: drop it
 			o.jokeImg.Close()

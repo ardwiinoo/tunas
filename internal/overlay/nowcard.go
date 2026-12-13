@@ -80,6 +80,7 @@ func NewNowCard(title, artist string, cover []byte, s float64, now time.Time, an
 	}
 	line := NowText(title, artist)
 	textW := measure(line)
+	fx := animate // the sparkles follow the setting of animations, not the length of the line
 	if !animate || textW <= nowViewW {
 		line = clip(line, measure, nowViewW)
 		textW = measure(line)
@@ -105,6 +106,8 @@ func NewNowCard(title, artist string, cover []byte, s float64, now time.Time, an
 		drawNote(cv, float32(nowPad+nowCover/2), float32(NowCardH/2), float32(s))
 	}
 
+	drawSpotifyMark(cv, float32(nowPad+nowCover-4), float32(NowCardH/2+nowCover/2-4), 8, float32(s))
+
 	// the whole line once, in a strip; the card shows a window of it
 	sh := int(math.Ceil(LineHeight*s)) + 2
 	sw := int(math.Ceil(textW*s)) + 4
@@ -119,19 +122,37 @@ func NewNowCard(title, artist string, cover []byte, s float64, now time.Time, an
 	draw := func(off int) { composeLine(card.Pix, strip.Img, tx, ty, vw, off) }
 	draw(0)
 	lastOff = 0
-	if animate {
+	var frames []*image.RGBA
+	if fx {
+		frames = makeSparkFrames(card.Pix, tx, float32(s))
+		copyLeft(card.Pix, frames[0], tx)
+	}
+	lastFrame := 0
+	if animate || fx {
 		card.Update = func(t time.Time) {
 			if card.Pix == nil {
 				return
 			}
-			off := int(math.Round(MarqueeOffset(t.Sub(start), textW, nowViewW, MarqueeSpeed) * s))
-			if off != lastOff {
-				lastOff = off
-				draw(off)
+			if fx {
+				f := min(int(t.Sub(start)/sparkFrame), sparkFrames-1)
+				if f != lastFrame {
+					lastFrame = f
+					copyLeft(card.Pix, frames[f], tx)
+				}
+			}
+			if animate {
+				off := int(math.Round(MarqueeOffset(t.Sub(start), textW, nowViewW, MarqueeSpeed) * s))
+				if off != lastOff {
+					lastOff = off
+					draw(off)
+				}
 			}
 		}
 		card.Moving = func(t time.Time) bool {
-			return t.Sub(start) < MarqueeDuration(textW, nowViewW, MarqueeSpeed)-MarqueeHold
+			if fx && t.Sub(start) < SparkDuration {
+				return true
+			}
+			return animate && t.Sub(start) < MarqueeDuration(textW, nowViewW, MarqueeSpeed)-MarqueeHold
 		}
 		card.Frame = nowFrame
 	}

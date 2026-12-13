@@ -2,10 +2,12 @@ package music
 
 import (
 	"container/list"
-	"fmt"
+	"context"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ardwiinoo/tunas/internal/jokes"
 )
 
 // ---- the announcement of a song (PRD 22d): one per change, after a debounce of one second ----
@@ -51,6 +53,7 @@ func (s *Service) trackChanged() {
 	if s.OnTrack == nil {
 		return
 	}
+	s.log.Info("music song changed") // no title, no artist
 	s.annc.Note(s.now())
 	time.AfterFunc(AnnounceDelay+20*time.Millisecond, func() {
 		if !s.annc.Ready(s.now()) {
@@ -96,7 +99,7 @@ func ConnLine(st Status) Conn {
 		return Conn{Kind: ConnOff, Text: "Terputus"}
 	case Mulai:
 		return Conn{Kind: ConnConnecting, Text: "Menghubungkan", Connecting: true}
-	case Siap, Memutar, Jeda, DiambilAlih:
+	case Siap, Memutar, Jeda:
 		return Conn{Kind: ConnOn, Text: "Terhubung"}
 	case Galat:
 		if st.NeedLogin || st.Code == ErrAuth {
@@ -110,40 +113,22 @@ func ConnLine(st Status) Conn {
 // String is the text of the state.
 func (c Conn) String() string { return c.Text }
 
-// ---- the queue (at most eight rows) ----
-
-// MaxQueueRows is how many rows the queue shows.
-const MaxQueueRows = 8
-
-// QueueNote is the sentence shown when Spotify's own queue cannot be read.
-const QueueNote = "Antrean Spotify tidak bisa dibaca; ini hanya lagu yang kamu tambahkan lewat Tunas."
-
-// FormatQueue is the text of /queue. cur (may be empty) is the song playing, put first;
-// rows are the songs after it; note (may be empty) is a line put first. At most eight rows
-// show, with "dan N lagi" for the rest.
-func FormatQueue(cur *Track, rows []Track, note string) string {
-	var b strings.Builder
-	if note != "" {
-		b.WriteString(note + "\n")
-	}
-	if cur != nil {
-		fmt.Fprintf(&b, "Sekarang: %s · %s\n", cur.Title, cur.Artist)
-	}
-	if len(rows) == 0 {
-		b.WriteString("Antrean kosong. Tambah lagu dengan /add <judul>.")
-		return b.String()
-	}
-	for i, r := range rows {
-		if i == MaxQueueRows {
-			fmt.Fprintf(&b, "dan %d lagi", len(rows)-MaxQueueRows)
-			break
-		}
-		fmt.Fprintf(&b, "%d. %s · %s\n", i+1, r.Title, r.Artist)
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
 // ---- the cover: a small cache in memory, never on the disk ----
+
+// safeCover is the picture fetcher of Fase 14 with the host allow-list of the covers: https
+// only, no private address, at most 1 MB and 4000 px, a short timeout, nothing on the disk.
+func safeCover(ctx context.Context, rawURL string) ([]byte, error) {
+	f := jokes.NewFetcher()
+	f.AllowHost = CoverHostAllowed
+	img, err := f.Fetch(ctx, rawURL)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := jokes.CheckDecodable(img.Data); err != nil {
+		return nil, err
+	}
+	return img.Data, nil
+}
 
 // MaxCovers is how many covers stay in memory.
 const MaxCovers = 10

@@ -17,8 +17,8 @@ import (
 	"github.com/ardwiinoo/tunas/internal/secret"
 )
 
-// Only the five scopes of Fase 22. The dashboard offers more; the code never asks for them.
-var scopes = []string{"streaming", "user-read-email", "user-read-private", "user-read-playback-state", "user-modify-playback-state"}
+// One scope (Fase 22i): reading what plays. Nothing that controls the player, nothing about the account.
+var scopes = []string{"user-read-playback-state"}
 
 const (
 	authURL  = "https://accounts.spotify.com/authorize"

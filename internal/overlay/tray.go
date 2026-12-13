@@ -139,20 +139,10 @@ const (
 	CmdPrivLookNoir
 	CmdPrivCalibrate
 	CmdMusicConnect
-	CmdMusicSearch
-	CmdMusicContinue
-	CmdMusicToggle
-	CmdMusicNext
-	CmdMusicPrev
-	CmdMusicWindow
 	CmdMusicNow
-	CmdMusicPanel
 	CmdMusicAnnounce
 	CmdMusicArtwork
 	CmdMusicClose
-	CmdMusicShuffle
-	CmdMusicRepeat
-	CmdMusicReclaim
 	CmdCharacter
 	CmdLog
 	CmdConfigDir
@@ -176,39 +166,25 @@ type PrivacyMenu struct {
 	Status       string // "Tirai: aktif, 1 jendela"
 }
 
-// MusicMenu is what the Musik submenu shows (Fase 22).
+// MusicMenu is what the Musik submenu shows (Fase 22, simplified in 22i).
 type MusicMenu struct {
 	Show      bool
 	Status    string // "Musik: memutar"
-	Running   bool   // the player is open (any state but closed)
-	Ready     bool   // the device is ready: Continue works
+	Running   bool   // the watcher is on (any state but off)
+	Ready     bool   // connected: "Sedang diputar" works
 	NeedLogin bool
-	WindowOn  bool
-	Conn      string // the head with its icon: "✓ Terhubung" (Fase 22d)
+	Conn      string // the head with its icon: "Terhubung"
 	Announce  bool   // "Pengumuman" is on
 	Artwork   bool   // "Sampul" is on
 }
 
-// MusicControl is the player the overlay drives (the agent gives it; tests use a fake).
+// MusicControl is the watcher of what plays that the overlay uses (the agent gives it; tests use a fake).
 type MusicControl interface {
 	Menu() MusicMenu
 	Do(cmd int)    // one of the CmdMusic* commands
 	Playing() bool // a song plays now (the character sways)
-	// Slash runs "/name args" of the chat box (the commands of music.SlashNames) and gives the
-	// text for the bubble.
+	// Slash runs "/np" and the other names of music.SlashNames of the chat box and gives the text for the bubble.
 	Slash(ctx context.Context, name, args string) string
-
-	// What the music card (Fase 22e) needs. Snapshot reads memory only.
-	Snapshot() MusicSnap
-	Search(ctx context.Context, text string) ([]MusicRow, string) // at most five; the second is a message
-	PlayRow(ctx context.Context, r MusicRow) string               // "" = done, else a message
-	AddRow(ctx context.Context, r MusicRow) string
-	QueueRows(ctx context.Context) (rows []MusicRow, note string, ok bool)
-	RemoveRow(i int, uri string) string // the queue of Tunas: the song shown at row i (from 0), found by its URI; the text is an explanation or ""
-	ClearQueue() string                 // empties the queue of Tunas (the card already asked twice)
-	UndoRemove() string                 // takes back the last removal
-	SetVolume(pct int)
-	Cover(ctx context.Context, url string) []byte // nil: no cover (the card shows a note)
 }
 
 // PrivacyAppItem is one app of the list.

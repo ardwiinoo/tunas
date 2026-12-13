@@ -46,18 +46,12 @@ type AgentMusic struct {
 	Announce  string `yaml:"announce"`
 	NPSeconds int    `yaml:"np_seconds"`
 	Artwork   bool   `yaml:"artwork"`
-	// HandoffSeconds is the last part of a song in which the next song of the queue of Tunas goes to Spotify (Fase 22g).
-	HandoffSeconds int `yaml:"handoff_seconds"`
-	// WhenEmpty is what happens when the queue of Tunas is empty and the song ends: "stop" or "continue" (what Spotify plays next).
-	WhenEmpty string `yaml:"when_empty"`
 }
 
 // AgentSpotify is the local Spotify setting (Fase 22). The Client ID is not a secret, but it
-// lives in the local config and not in the code or git. The player (a hidden Edge window) is
-// closed after IdleCloseMin minutes without music.
+// lives in the local config and not in the code or git.
 type AgentSpotify struct {
-	ClientID     string `yaml:"client_id"`
-	IdleCloseMin int    `yaml:"idle_close_min"`
+	ClientID string `yaml:"client_id"`
 }
 
 // AgentAmbient limits the bubbles nobody asked for (Fase 12a): a daily budget,
@@ -220,8 +214,8 @@ func DefaultAgent() *Agent {
 		Battery:    AgentBattery{Enabled: true, WarnPercent: 20, CriticalPercent: 10, GapMinutes: 30},
 		Jokes:      AgentJokes{MaxPerDay: 8, ClickOneIn: 4},
 		Privacy:    DefaultPrivacy(),
-		Spotify:    AgentSpotify{IdleCloseMin: 15},
-		Music:      AgentMusic{Announce: "auto", NPSeconds: 6, Artwork: true, HandoffSeconds: 12, WhenEmpty: "stop"},
+		Spotify:    AgentSpotify{},
+		Music:      AgentMusic{Announce: "auto", NPSeconds: 6, Artwork: true},
 		Ambient: AgentAmbient{QuietStart: "22:00", QuietEnd: "06:00", BudgetLow: 3, BudgetMid: 8, BudgetHigh: 15,
 			DNDApps:             []string{"Zoom.exe", "Teams.exe", "ms-teams.exe", "Webex.exe", "CiscoCollabHost.exe", "obs64.exe", "obs32.exe", "POWERPNT.EXE:slideshow"},
 			ReminderHoldMinutes: 30},
@@ -262,20 +256,11 @@ func (c *Agent) Validate() error {
 	if id := c.Spotify.ClientID; id != "" && !validClientID(id) {
 		errs = append(errs, errors.New("spotify.client_id must be 32 hex characters"))
 	}
-	if m := c.Spotify.IdleCloseMin; m < 1 || m > 240 {
-		errs = append(errs, errors.New("spotify.idle_close_min must be 1..240"))
-	}
 	if a := c.Music.Announce; a != "auto" && a != "off" {
 		errs = append(errs, errors.New("music.announce must be auto or off"))
 	}
 	if n := c.Music.NPSeconds; n < 3 || n > 15 {
 		errs = append(errs, errors.New("music.np_seconds must be 3..15"))
-	}
-	if n := c.Music.HandoffSeconds; n < 3 || n > 60 {
-		errs = append(errs, errors.New("music.handoff_seconds must be 3..60"))
-	}
-	if w := c.Music.WhenEmpty; w != "stop" && w != "continue" {
-		errs = append(errs, errors.New("music.when_empty must be stop or continue"))
 	}
 	if err := ValidateServerURL(c.ServerURL); err != nil {
 		errs = append(errs, err)
