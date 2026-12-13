@@ -31,6 +31,8 @@ import (
 
 var errBlockedAddr = errors.New("address not allowed")
 
+var errHostNotAllowed = errors.New("host not on the allow-list")
+
 // blockedPrefixes are ranges netip has no predicate for.
 var blockedPrefixes = func() []netip.Prefix {
 	var ps []netip.Prefix
@@ -89,6 +91,9 @@ func controlPublic(_, address string, _ syscall.RawConn) error {
 // Fetcher downloads a picture under the rules above.
 type Fetcher struct {
 	client *http.Client
+	// AllowHost, when set, is the list of hosts the picture may come from (the cover of a song,
+	// Fase 22d): any other host is refused before a connection is made, also after a redirect.
+	AllowHost func(host string) bool
 }
 
 // NewFetcher builds the fetcher for the real internet.
@@ -108,7 +113,8 @@ func newFetcher(control func(network, address string, c syscall.RawConn) error, 
 		MaxResponseHeaderBytes: 16 << 10,
 		ForceAttemptHTTP2:      true,
 	}
-	return &Fetcher{client: &http.Client{
+	f := &Fetcher{}
+	f.client = &http.Client{
 		Transport: tr,
 		Timeout:   TotalTimeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -118,9 +124,13 @@ func newFetcher(control func(network, address string, c syscall.RawConn) error, 
 			if _, err := ParseURL(req.URL.String()); err != nil {
 				return err // a redirect to http (or a malformed address) stops here
 			}
+			if f.AllowHost != nil && !f.AllowHost(req.URL.Hostname()) {
+				return errHostNotAllowed
+			}
 			return nil // the connection itself is checked by the dialer
 		},
-	}}
+	}
+	return f
 }
 
 // Fetch downloads and checks the picture at rawURL.
@@ -128,6 +138,9 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Image, error) {
 	u, err := ParseURL(rawURL)
 	if err != nil {
 		return Image{}, err
+	}
+	if f.AllowHost != nil && !f.AllowHost(u.Hostname()) {
+		return Image{}, errHostNotAllowed
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
