@@ -515,16 +515,16 @@ func TestCommandFlowSearchPlayQueue(t *testing.T) {
 		t.Fatalf("play before a search: %q", out)
 	}
 	out := s.Command(ctx, "kopi senja")
-	if !strings.HasPrefix(out, "1. Satu - A\n2. Dua - B") || strings.Contains(out, "Enam") {
+	if !strings.HasPrefix(out, "1. Satu · A\n2. Dua · B") || strings.Contains(out, "Enam") {
 		t.Fatalf("%q", out)
 	}
-	if out := s.Command(ctx, "2"); out != "Memutar: Dua - B" {
+	if out := s.Command(ctx, "2"); out != "Memutar: Dua · B" {
 		t.Fatalf("%q", out)
 	}
 	if out := s.Command(ctx, "antre 4"); !strings.Contains(out, "Empat") {
 		t.Fatalf("%q", out)
 	}
-	if out := s.Command(ctx, "putar 9"); !strings.Contains(out, "Pilih 1 sampai 5") {
+	if out := s.Command(ctx, "putar 9"); !strings.Contains(out, "Pilih nomor 1 sampai 5") {
 		t.Fatalf("%q", out)
 	}
 	if strings.Join(paths, ",") != "GET /search,PUT /me/player/play,POST /me/player/queue" {
@@ -552,7 +552,7 @@ func TestNowPlayingBubbleHoldsTheTitleOnlyInMemory(t *testing.T) {
 	s.state = Siap
 	post(s, "state", map[string]any{"paused": false, "has_track": true, "position": 83000, "duration": 225000, "title": "Lagu Rahasia", "artist": "Penyanyi"})
 	out := s.Command(context.Background(), "")
-	if !strings.Contains(out, "Lagu Rahasia - Penyanyi") || !strings.Contains(out, "1:23/3:45") {
+	if !strings.Contains(out, "Lagu Rahasia · Penyanyi") || !strings.Contains(out, "1:23/3:45") {
 		t.Fatalf("%q", out)
 	}
 	if strings.Contains(logs.String(), "Rahasia") || strings.Contains(logs.String(), "Penyanyi") {

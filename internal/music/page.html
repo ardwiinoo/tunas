@@ -44,12 +44,19 @@ window.onSpotifyWebPlaybackSDKReady = () => {
     player.addListener(e, ({message}) => report(e, {message}));
   }
   player.addListener("autoplay_failed", () => report("autoplay_failed", {ms: ms()}));
+  // the smallest cover that is still at least 64 px wide (the card is 48 to 72 logical px); the program keeps it in memory only
+  const smallCover = (imgs) => {
+    if (!imgs || !imgs.length) return "";
+    const ok = imgs.filter(i => i.url && (i.width || 0) >= 64).sort((a, b) => a.width - b.width);
+    return (ok[0] || imgs[0]).url || "";
+  };
   player.addListener("player_state_changed", (s) => {
     // flags and numbers only; s.track_window holds titles and is never sent
     // the song and artist go to the program in memory for the bubble; the program never logs them
     const cur = s && s.track_window.current_track;
     report("state", s ? {paused: s.paused, position: s.position, duration: s.duration, has_track: !!cur, loading: s.loading,
-      title: cur ? cur.name : "", artist: cur && cur.artists.length ? cur.artists[0].name : ""} : {null: true});
+      title: cur ? cur.name : "", artist: cur && cur.artists.length ? cur.artists[0].name : "",
+      uri: cur ? cur.uri : "", cover: cur ? smallCover(cur.album && cur.album.images) : ""} : {null: true});
   });
   const tConnect = performance.now();
   let done = false;

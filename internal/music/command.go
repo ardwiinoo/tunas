@@ -152,21 +152,22 @@ func ParseCommand(args string) Cmd {
 }
 
 // Help is the one text that lists the commands.
-const Help = "Musik: /musik <kata> cari lagu · /musik 1 putar hasil 1 · /musik antre 2 · /musik jeda | lanjut | berikutnya | sebelumnya · /musik volume 40 · /musik pindah (lanjutkan yang sedang diputar akunmu di Tunas) · /musik tutup"
+const Help = "Musik: /play <judul|tautan|nomor> · /search <kata> · /add <judul> · /queue · /np · /pause · /resume · /skip · /prev · /volume 0-100 · /shuffle · /repeat off|track|context · /connect · /disconnect. /musik membuka ringkasan; perintah lama /musik <kata> tetap bisa."
 
 // FormatResults is the numbered list for the bubble.
 func FormatResults(rs []Track) string {
 	var b strings.Builder
 	for i, r := range rs {
-		fmt.Fprintf(&b, "%d. %s - %s\n", i+1, r.Title, r.Artist)
+		fmt.Fprintf(&b, "%d. %s · %s\n", i+1, r.Title, r.Artist)
 	}
-	b.WriteString("Ketik /musik 1 untuk memutar, atau /musik antre 1.")
+	b.WriteString("Ketik /play 1 untuk memutar, atau /add 1 untuk menambah ke antrean.")
 	return b.String()
 }
 
 // NowPlaying is what the bubble shows of the song: kept in memory, never logged.
 type NowPlaying struct {
 	Title, Artist string
+	URI, Cover    string // the track and its small cover; memory only, never logged
 	Position, Dur time.Duration
 	Paused        bool
 	At            time.Time // when Position was reported
@@ -185,7 +186,7 @@ func (n NowPlaying) Format(now time.Time) string {
 		filled = int(float64(w) * float64(pos) / float64(n.Dur))
 	}
 	bar := strings.Repeat("=", filled) + strings.Repeat("-", w-filled)
-	s := fmt.Sprintf("%s - %s  [%s] %s/%s", n.Title, n.Artist, bar, clock(pos), clock(n.Dur))
+	s := fmt.Sprintf("%s · %s  [%s] %s/%s", n.Title, n.Artist, bar, clock(pos), clock(n.Dur))
 	if n.Paused {
 		s += " (jeda)"
 	}
