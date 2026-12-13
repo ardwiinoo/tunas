@@ -363,3 +363,30 @@ func TestRealDRMMatrix(t *testing.T) {
 		time.Sleep(2 * time.Second)
 	}
 }
+
+// TestRealMixerOfEdge only reads (volume, mute, peak) of every audio session that belongs to an msedge
+// process: the mixer of Windows keeps the volume per program, so a quiet or muted Edge entry would also
+// silence the player (TUNAS_REAL_MUSIC=1).
+func TestRealMixerOfEdge(t *testing.T) {
+	if os.Getenv("TUNAS_REAL_MUSIC") == "" {
+		t.Skip("set TUNAS_REAL_MUSIC=1")
+	}
+	out, err := exec.Command("powershell", "-NoProfile", "-Command", "(Get-Process msedge -ErrorAction SilentlyContinue).Id -join ','").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := map[uint32]bool{}
+	for _, f := range strings.Split(strings.TrimSpace(string(out)), ",") {
+		if n, err := strconv.Atoi(f); err == nil {
+			pids[uint32(n)] = true
+		}
+	}
+	ss, err := systemAudio().Read(pids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("msedge processes %d, audio sessions %d", len(pids), len(ss))
+	for _, s := range ss {
+		t.Logf("session pid=%d volume=%.2f muted=%v peak=%.3f", s.PID, s.Volume, s.Muted, s.Peak)
+	}
+}
