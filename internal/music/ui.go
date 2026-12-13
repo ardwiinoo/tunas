@@ -53,6 +53,7 @@ func (s *Service) trackChanged() {
 	if s.OnTrack == nil {
 		return
 	}
+	s.log.Info("music song changed") // no title, no artist
 	s.annc.Note(s.now())
 	time.AfterFunc(AnnounceDelay+20*time.Millisecond, func() {
 		if !s.annc.Ready(s.now()) {

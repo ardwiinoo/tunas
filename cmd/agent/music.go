@@ -22,6 +22,7 @@ type musicControl struct {
 	ov  *overlay.Overlay
 	a   *agent.Agent
 	cfg config.AgentMusic
+	log *slog.Logger
 }
 
 func newMusic(cfg *config.Agent, a *agent.Agent, ov *overlay.Overlay, log *slog.Logger) (*music.Service, overlay.MusicControl) {
@@ -29,7 +30,7 @@ func newMusic(cfg *config.Agent, a *agent.Agent, ov *overlay.Overlay, log *slog.
 	svc := music.New(music.Config{ClientID: cfg.Spotify.ClientID}, music.NewAuth(cfg.Spotify.ClientID, st), log)
 	svc.Notify = func(t string) { ov.Say(t, 9*time.Second) }
 	musicStatus = svc.StatusLine
-	m := &musicControl{s: svc, ov: ov, a: a, cfg: cfg.Music}
+	m := &musicControl{s: svc, ov: ov, a: a, cfg: cfg.Music, log: log}
 	svc.OnTrack = m.onTrack
 	return svc, m
 }
@@ -63,7 +64,9 @@ func (m *musicControl) onTrack(np music.NowPlaying) {
 	reason := m.a.DNDReason(now)
 	dnd := reason != "" && reason != "windows"
 	full := reason == "windows"
-	if !music.MayAnnounce(mode, dnd, m.a.FocusRunning(now), full, false) {
+	focus := m.a.FocusRunning(now)
+	if !music.MayAnnounce(mode, dnd, focus, full, false) {
+		m.log.Info("music card skipped", "mode", mode, "dnd", dnd, "reason", reason, "focus", focus, "full_screen", full)
 		return
 	}
 	m.card(np, false)
