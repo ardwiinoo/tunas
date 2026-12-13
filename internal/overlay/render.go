@@ -136,6 +136,9 @@ func (Procedural) DrawCharacter(c *Canvas, f forms.Form, r Rect, a Anim, s float
 	}
 	drawFace(c, f, a.Phase, cx, cy, sc, lw, t, motion, a.Still, mouth)
 	drawStageFront(c, stage, cx, cy, ry, sc, lw)
+	if f == forms.Menari {
+		drawEarCups(c, cx, cy, rx, ry, sc, lw)
+	}
 	drawWateringCan(c, cx, cy, ry, sc, lw, a.Water, canSide(r))
 	if expressive(f) {
 		drawExpressiveExtras(c, f, cx, cy, rx, ry, sc, lw, t, a.Still, canSide(r))

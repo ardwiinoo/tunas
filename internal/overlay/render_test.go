@@ -126,3 +126,30 @@ func TestFixedTextsHaveGlyphs(t *testing.T) {
 		t.Fatal("GlyphAdvance no longer reports missing glyphs; this test proves nothing")
 	}
 }
+
+func TestDancingCharacterWearsHeadphones(t *testing.T) {
+	cv := func(f forms.Form) []byte {
+		c := NewCanvas(340, 300)
+		Procedural{}.DrawCharacter(c, f, Rect{W: 170, H: 150}, Anim{T: 0.3}, 2)
+		return c.Img.Pix
+	}
+	dance, plain := cv(forms.Menari), cv(forms.Biasa)
+	if string(dance) == string(plain) {
+		t.Fatal("no difference between menari and biasa")
+	}
+	// the band is dark ink over the top of the head: a dark pixel above the body outline
+	dark := 0
+	c := NewCanvas(340, 300)
+	Procedural{}.DrawCharacter(c, forms.Menari, Rect{W: 170, H: 150}, Anim{T: 0.3}, 2)
+	for y := 0; y < 300; y++ {
+		for x := 0; x < 340; x++ {
+			i := c.Img.PixOffset(x, y)
+			if c.Img.Pix[i+3] == 255 && c.Img.Pix[i] == colHeadset.R && c.Img.Pix[i+1] == colHeadset.G {
+				dark++
+			}
+		}
+	}
+	if dark < 200 {
+		t.Fatalf("headphones not drawn (%d px)", dark)
+	}
+}

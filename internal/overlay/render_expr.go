@@ -286,6 +286,10 @@ func drawExpressiveExtras(c *Canvas, f forms.Form, cx, cy, rx, ry, sc, lw float3
 			}
 			drawSparkle(c, cx+pos[0]*rx, cy+pos[1]*ry, 5.5*sc*s, lw)
 		}
+	case forms.Menari:
+		if !still {
+			drawMusicNotes(c, cx, cy, rx, ry, sc, lw, t, side)
+		}
 	case forms.Ngopi:
 		drawCup(c, cx+side*rx*1.2, cy+ry*0.4, side, sc, lw, t, still)
 	case forms.Diangkat:
