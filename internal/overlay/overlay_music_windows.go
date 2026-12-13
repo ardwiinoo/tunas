@@ -141,6 +141,26 @@ func (o *Overlay) musicRequest(r MuReq, now time.Time) {
 		m.Do(CmdMusicPrev)
 	case MuReclaim:
 		m.Do(CmdMusicReclaim)
+	case MuRemove:
+		if msg := m.RemoveRow(r.Pct); msg != "" {
+			o.mc.Say(msg)
+		} else {
+			if r.Pct < len(o.mcQueue) { // the row goes at once; the list is read again behind it
+				o.mcQueue = append(o.mcQueue[:r.Pct:r.Pct], o.mcQueue[r.Pct+1:]...)
+				o.mc.Snap.Queue = o.mcQueue
+			}
+			o.mc.ShowUndo()
+			o.musicQueue()
+		}
+	case MuClear:
+		m.ClearQueue()
+		o.mc.HideUndo()
+		o.mcQueue, o.mc.Snap.Queue = nil, nil
+		o.musicQueue()
+	case MuUndo:
+		m.UndoRemove()
+		o.mc.HideUndo()
+		o.musicQueue()
 	case MuShuffle:
 		m.Do(CmdMusicShuffle)
 	case MuRepeat:
@@ -222,6 +242,7 @@ func (o *Overlay) tickMusic(now time.Time) {
 	o.mc.Update(snap)
 	sig := fmt.Sprintf("%v|%v|%s|%s|%d|%d|%v|%d|%d|%v%v%v|%v|%s", snap.Conn, snap.Paused, snap.Title, snap.Artist, snap.Volume, len(snap.Queue),
 		snap.HasTrack, int64(snap.Position(now)/time.Second), o.mc.State, snap.Taken, snap.Silent, snap.GaveUp, snap.Shuffle, snap.Repeat)
+	sig += fmt.Sprintf("|%d|%d|%v|%v", o.mc.HoverRow(), o.mc.SelRow(), o.mc.UndoShowing(), o.mc.ClearAsking())
 	if sig != o.mcSig {
 		o.mcSig = sig
 		o.render(now)
@@ -284,8 +305,13 @@ func (o *Overlay) musicChar(u uint16, repeat bool, now time.Time) {
 	}
 }
 
-func (o *Overlay) musicKeyDown(vk uintptr, now time.Time) {
+func (o *Overlay) musicKeyDown(vk uintptr, repeat bool, now time.Time) {
 	switch vk {
+	case vkDelete:
+		if repeat {
+			return // a held Delete removes one song, not the whole queue
+		}
+		o.musicRequest(o.mc.Key(MuDelete), now)
 	case vkUp:
 		o.mc.Key(MuUp)
 	case vkDown:
@@ -324,9 +350,11 @@ func (o *Overlay) musicClickUp(lp uintptr, now time.Time) {
 }
 
 func (o *Overlay) musicDrag(lp uintptr, now time.Time) {
-	x, _ := o.musicPointer(lp)
-	if r := o.mc.Drag(x); r.Kind != MuNone {
+	x, y := o.musicPointer(lp)
+	if r := o.mc.Drag(x, y); r.Kind != MuNone {
 		o.musicRequest(r, now)
 		o.render(now)
+	} else if o.mc.q.swipe.Active() {
+		o.render(now) // the row follows the pointer
 	}
 }

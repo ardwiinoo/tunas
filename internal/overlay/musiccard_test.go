@@ -346,11 +346,11 @@ func TestClicksOnEveryButtonOnEveryScale(t *testing.T) {
 		if r := c.Click(x0+l.VolBar.W/2, y0); r.Pct < 49 || r.Pct > 51 {
 			t.Errorf("volume in the middle: %d", r.Pct)
 		}
-		if !c.Dragging() || c.Drag(x0+l.VolBar.W*0.25).Pct != 25 {
+		if !c.Dragging() || c.Drag(x0+l.VolBar.W*0.25, y0).Pct != 25 {
 			t.Error("volume drag")
 		}
 		c.Release()
-		if c.Drag(x0).Kind != MuNone {
+		if c.Drag(x0, 0).Kind != MuNone {
 			t.Error("a drag after the release")
 		}
 	}

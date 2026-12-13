@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ardwiinoo/tunas/internal/agent"
@@ -26,7 +27,8 @@ type musicControl struct {
 
 func newMusic(cfg *config.Agent, a *agent.Agent, ov *overlay.Overlay, log *slog.Logger) (*music.Service, overlay.MusicControl) {
 	st := secret.Store{Path: filepath.Join(appDir("APPDATA", os.UserConfigDir), "spotify.bin"), P: secret.Default()}
-	svc := music.New(music.Config{ClientID: cfg.Spotify.ClientID, IdleClose: time.Duration(cfg.Spotify.IdleCloseMin) * time.Minute}, music.NewAuth(cfg.Spotify.ClientID, st), log)
+	svc := music.New(music.Config{ClientID: cfg.Spotify.ClientID, IdleClose: time.Duration(cfg.Spotify.IdleCloseMin) * time.Minute,
+		Handoff: time.Duration(cfg.Music.HandoffSeconds) * time.Second, WhenEmpty: cfg.Music.WhenEmpty}, music.NewAuth(cfg.Spotify.ClientID, st), log)
 	svc.Notify = func(t string) { ov.Say(t, 9*time.Second) }
 	overlay.MusicFrames.OnSlow = func(part string, ms int) { log.Info("music card slow frame", "part", part, "ms", ms) } // no text of the card
 	musicStatus = func(ctx context.Context) string {
@@ -128,13 +130,28 @@ func (m *musicControl) AddRow(ctx context.Context, r overlay.MusicRow) string {
 }
 
 func (m *musicControl) QueueRows(ctx context.Context) ([]overlay.MusicRow, string, bool) {
-	ts, local, ok := m.s.QueueRows(ctx)
+	rows, spotifyOK := m.s.QueueList(ctx)
+	out := make([]overlay.MusicRow, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, overlay.MusicRow{Title: r.Title, Artist: r.Artist, URI: r.URI, Locked: r.Locked, FromSpotify: r.FromSpotify})
+	}
 	note := ""
-	if local {
+	if !spotifyOK {
 		note = music.QueueNote
 	}
-	return rowsOf(ts), note, ok
+	return out, note, true
 }
+
+func (m *musicControl) RemoveRow(i int) string {
+	if msg := m.s.Remove(i + 1); !strings.HasPrefix(msg, "Dihapus") {
+		return msg
+	}
+	return ""
+}
+
+func (m *musicControl) ClearQueue() string { m.s.ClearNow(); return "" }
+
+func (m *musicControl) UndoRemove() string { m.s.Undo(); return "" }
 
 func (m *musicControl) SetVolume(pct int) { m.s.SetVolume(float64(pct) / 100) }
 

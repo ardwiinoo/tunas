@@ -91,45 +91,59 @@ func (w *AudioWatch) Tick(now time.Time, playing bool, act AudioActions) {
 			low = true
 		}
 	}
+	todo := w.decide(now, peak, low, pids, act)
+	for _, f := range todo { // the actions run outside the lock: a bubble or the page may ask for the state again
+		f()
+	}
+}
+
+// decide updates the state under the lock and returns what has to be done once the lock is free.
+func (w *AudioWatch) decide(now time.Time, peak float32, low bool, pids map[uint32]bool, act AudioActions) (todo []func()) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if peak > 0 {
 		w.state, w.silentAt, w.triedB, w.said, w.failed = AudioOut, time.Time{}, false, false, false
-		return
+		return nil
 	}
 	if w.silentAt.IsZero() {
 		w.silentAt = now
 	}
 	if now.Sub(w.silentAt) < SilentAfter {
-		return
+		return nil
 	}
 	w.state = AudioSilent
 	if !w.lastFix.IsZero() && now.Sub(w.lastFix) < FixEvery {
-		return // at most one repair a minute
+		return nil // at most one repair a minute
 	}
 	switch {
 	case low: // a. the session of the player is muted or quiet: set it right, only for the player
 		w.lastFix = now
-		if n, err := w.Sess.Repair(pids); err == nil && n > 0 && act.Log != nil {
-			act.Log("audio session repaired")
-		}
+		sess := w.Sess
+		todo = append(todo, func() {
+			if n, err := sess.Repair(pids); err == nil && n > 0 && act.Log != nil {
+				act.Log("audio session repaired")
+			}
+		})
 	case !w.triedB: // b. the audio of the page may be suspended
 		w.lastFix, w.triedB = now, true
-		if act.Resume != nil {
-			act.Resume()
-		}
-		if act.Log != nil {
-			act.Log("audio resume sent")
-		}
+		todo = append(todo, func() {
+			if act.Resume != nil {
+				act.Resume()
+			}
+			if act.Log != nil {
+				act.Log("audio resume sent")
+			}
+		})
 	default: // c. nothing helped: tell the owner once
 		w.lastFix, w.failed = now, true
 		if !w.said {
 			w.said = true
 			if act.Say != nil {
-				act.Say(SilentMessage)
+				todo = append(todo, func() { act.Say(SilentMessage) })
 			}
 		}
 	}
+	return todo
 }
 
 // AudioLine is the line of /status.

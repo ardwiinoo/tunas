@@ -28,7 +28,11 @@ const (
 )
 
 // MusicRow is a song in a list (a result or a queue row). It lives in memory only.
-type MusicRow struct{ Title, Artist, URI string }
+type MusicRow struct {
+	Title, Artist, URI string
+	Locked             bool // handed to Spotify: cannot be removed
+	FromSpotify        bool // in the queue of Spotify but not put there by Tunas
+}
 
 // MusicSnap is what the card shows of the player, taken in memory (no call to Spotify).
 type MusicSnap struct {
@@ -87,6 +91,7 @@ type MuFocus int
 const (
 	MuFocusSearch MuFocus = iota
 	MuFocusList
+	MuFocusQueue
 )
 
 // MuKey is a key the card knows.
@@ -101,6 +106,7 @@ const (
 	MuTab
 	MuSpace
 	MuBackspace
+	MuDelete
 )
 
 // MuReqKind is what the glue has to do.
@@ -122,6 +128,9 @@ const (
 	MuShuffle
 	MuRepeat
 	MuReclaim
+	MuRemove // Pct: the row of the queue
+	MuClear
+	MuUndo
 )
 
 // MuReq is one request.
@@ -147,6 +156,7 @@ type MusicCard struct {
 	OX, OY float64
 
 	dragVol  bool
+	q        muQueueUI
 	pressed  MuReq // the button held down, until the mouse button goes up
 	busyKind MuReqKind
 	busyURI  string
@@ -233,7 +243,16 @@ func (c *MusicCard) Paste(text string) {
 func (c *MusicCard) Key(k MuKey) MuReq {
 	switch k {
 	case MuEsc:
+		if c.q.swipe.Active() { // Esc cancels the drag that is going on, and nothing else
+			c.q.swipe.Cancel()
+			return MuReq{}
+		}
 		return MuReq{Kind: MuClose}
+	case MuDelete:
+		if c.Typing() {
+			return MuReq{}
+		}
+		return c.removeSel()
 	case MuBackspace:
 		if c.Focus == MuFocusList {
 			c.Focus = MuFocusSearch
@@ -263,6 +282,10 @@ func (c *MusicCard) Key(k MuKey) MuReq {
 			return MuReq{Kind: MuPlay, Row: c.Results[c.Sel]}
 		}
 	case MuUp:
+		if c.Focus == MuFocusQueue {
+			c.q.sel, c.q.hover = max(c.q.sel-1, 1), 0
+			return MuReq{}
+		}
 		if len(c.Results) == 0 {
 			return MuReq{}
 		}
@@ -275,6 +298,10 @@ func (c *MusicCard) Key(k MuKey) MuReq {
 			c.Focus = MuFocusSearch
 		}
 	case MuDown:
+		if c.Focus == MuFocusQueue {
+			c.q.sel, c.q.hover = min(c.q.sel+1, max(min(len(c.Snap.Queue), muQueue), 1)), 0
+			return MuReq{}
+		}
 		if len(c.Results) == 0 {
 			return MuReq{}
 		}
@@ -284,9 +311,16 @@ func (c *MusicCard) Key(k MuKey) MuReq {
 			c.Sel++
 		}
 	case MuTab:
-		if c.Focus == MuFocusSearch && len(c.Results) > 0 {
+		n := min(len(c.Snap.Queue), muQueue)
+		switch {
+		case c.Focus == MuFocusSearch && len(c.Results) > 0:
 			c.Focus = MuFocusList
-		} else {
+		case (c.Focus == MuFocusSearch || c.Focus == MuFocusList) && n > 0:
+			c.Focus = MuFocusQueue
+			if c.q.sel == 0 {
+				c.q.sel = 1
+			}
+		default:
 			c.Focus = MuFocusSearch
 		}
 	}
@@ -388,6 +422,7 @@ type muHit struct {
 	Sel      int
 	SetFocus bool
 	Drag     bool // the volume bar: it acts on the press and follows the pointer
+	SwipeRow int  // 1 + the row of the queue that is pressed (a drag may remove it), 0 for none
 }
 
 // hit says what the point (x, y) of the card means. It changes nothing.
@@ -430,6 +465,18 @@ func (c *MusicCard) hit(x, y float64) muHit {
 	case l.VolBar.Contains(x, y) || (Rect{X: l.VolBar.X - 4, Y: l.VolBar.Y - 8, W: l.VolBar.W + 8, H: l.VolBar.H + 16}).Contains(x, y):
 		return muHit{Req: MuReq{Kind: MuVolume, Pct: l.VolumeAt(x)}, Drag: true}
 	}
+	if c.UndoShowing() && l.UndoBtn().Contains(x, y) {
+		return muHit{Req: MuReq{Kind: MuUndo}}
+	}
+	if c.hasRemovable() && l.ClearBtn().Contains(x, y) {
+		return muHit{Req: MuReq{Kind: MuClear}}
+	}
+	if i := c.queueRowAt(l, x, y); i >= 0 {
+		if l.QueueDel(i).Contains(x, y) && c.Removable(i) {
+			return muHit{Req: MuReq{Kind: MuRemove, Pct: i}}
+		}
+		return muHit{SwipeRow: i + 1}
+	}
 	for i, row := range c.Results {
 		if i >= muResults {
 			break
@@ -449,7 +496,7 @@ func (c *MusicCard) hit(x, y float64) muHit {
 
 // sameAction tells whether two requests are the same button of the same row.
 func sameAction(a, b MuReq) bool {
-	return a.Kind == b.Kind && a.Row.URI == b.Row.URI && a.Text == b.Text
+	return a.Kind == b.Kind && a.Row.URI == b.Row.URI && a.Text == b.Text && a.Pct == b.Pct
 }
 
 // Click is the press of the button at (x, y) in logical px (the glue divides device px by the scale).
@@ -468,6 +515,19 @@ func (c *MusicCard) Click(x, y float64) MuReq {
 		c.pressed = MuReq{}
 		return h.Req
 	}
+	if h.SwipeRow > 0 {
+		i := h.SwipeRow - 1
+		c.pressed = MuReq{}
+		c.q.sel = i + 1
+		c.Focus = MuFocusQueue
+		if !c.Removable(i) { // a song that was handed over, or that is not ours: it shakes a little and says why
+			c.shake(i)
+			c.Say(lockedSay(c.Snap.Queue[i]))
+			return MuReq{}
+		}
+		c.q.swipe.Begin(i, x, y, c.Layout().QueueRows[i].W)
+		return MuReq{}
+	}
 	c.pressed = h.Req
 	return MuReq{}
 }
@@ -478,6 +538,13 @@ func (c *MusicCard) Pressed() MuReq { return c.pressed }
 // ClickUp is the release of the mouse button. It returns the request only when the pointer is still on
 // the button that was pressed.
 func (c *MusicCard) ClickUp(x, y float64) MuReq {
+	if c.q.swipe.Active() {
+		row := c.q.swipe.Row()
+		if remove, _ := c.q.swipe.End(x, y); remove && c.Removable(row) {
+			return MuReq{Kind: MuRemove, Pct: row}
+		}
+		return MuReq{}
+	}
 	p := c.pressed
 	c.pressed = MuReq{}
 	if p.Kind == MuNone {
@@ -489,6 +556,13 @@ func (c *MusicCard) ClickUp(x, y float64) MuReq {
 	}
 	if h.Req.Kind == MuSearch {
 		c.State, c.Msg = MuSearching, ""
+	}
+	if h.Req.Kind == MuClear { // two steps: the first click asks, the second within three seconds does it
+		if !c.ClearAsking() {
+			c.q.clearUntil = c.now().Add(muClearAsk)
+			return MuReq{}
+		}
+		c.q.clearUntil = time.Time{}
 	}
 	return h.Req
 }
@@ -506,7 +580,11 @@ func (c *MusicCard) SetBusy(k MuReqKind, uri string) { c.busyKind, c.busyURI = k
 func (c *MusicCard) ClearBusy() { c.busyKind, c.busyURI = MuNone, "" }
 
 // Drag follows the pointer while the volume bar is held.
-func (c *MusicCard) Drag(x float64) MuReq {
+func (c *MusicCard) Drag(x, y float64) MuReq {
+	if c.q.swipe.Active() {
+		c.q.swipe.Move(x, y)
+		return MuReq{}
+	}
 	if !c.dragVol {
 		return MuReq{}
 	}
@@ -514,16 +592,16 @@ func (c *MusicCard) Drag(x float64) MuReq {
 }
 
 // Release ends a drag of the volume bar.
-func (c *MusicCard) Release() { c.dragVol = false }
+func (c *MusicCard) Release() { c.dragVol = false; c.q.swipe.Cancel() }
 
 // Dragging reports whether the volume bar is held.
-func (c *MusicCard) Dragging() bool { return c.dragVol }
+func (c *MusicCard) Dragging() bool { return c.dragVol || c.q.swipe.Active() }
 
 // Strings is every text the card can show, for the check that the font has all of their characters.
 func MusicCardStrings() []string {
 	out := []string{"Cari lagu", "Ketik judul lalu Enter", "Tidak ada hasil.", "Mencari…", "Antrean", "Antrean kosong", "Masuk ke Spotify",
 		"Connect", "Disconnect", "Putuskan", "Sambungkan", "Belum ada lagu yang diputar", "dan 99 lagi", "0:00", "9:59",
-		"Antrean Spotify tidak bisa dibaca; ini hanya lagu yang kamu tambahkan lewat Tunas.", "Tambah ke antrean", "Volume", music.TakenOverCard1, music.TakenOverCard2, "Ambil alih kembali", "Senyap", "Cek perangkat keluaran dan mixer volume Windows.", "Sambungkan ulang", music.RepeatText(music.RepeatOff), music.RepeatText(music.RepeatContext), music.RepeatText(music.RepeatTrack), music.ShuffleText(true), music.ShuffleText(false), " · "}
+		"Antrean Spotify tidak bisa dibaca; ini hanya lagu yang kamu tambahkan lewat Tunas.", "Tambah ke antrean", "Volume", music.TakenOverCard1, music.TakenOverCard2, "Ambil alih kembali", "Senyap", "Cek perangkat keluaran dan mixer volume Windows.", "Sambungkan ulang", muTxtFromSpotify, muTxtUndo, muTxtClear, muTxtSure, lockedSay(MusicRow{}), lockedSay(MusicRow{FromSpotify: true}), music.RepeatText(music.RepeatOff), music.RepeatText(music.RepeatContext), music.RepeatText(music.RepeatTrack), music.ShuffleText(true), music.ShuffleText(false), " · "}
 	out = append(out, music.QueueNote)
 	for _, code := range []string{music.ErrNoPremium, music.ErrNoWidevine, music.ErrAuth, music.ErrConnectHang, music.ErrNetwork,
 		music.ErrPlayback, music.ErrHost, music.ErrPort, music.ErrQuota, music.ErrNoDevice, "lain"} {
@@ -551,7 +629,7 @@ func (g *ActionGate) Allow(r MuReq, now time.Time) bool {
 	if r.Kind == MuNone {
 		return false
 	}
-	if r.Kind == MuVolume || r.Kind == MuClose {
+	if r.Kind == MuVolume || r.Kind == MuClose || r.Kind == MuRemove { // a removal is its own event: a held key never repeats it
 		return true
 	}
 	if sameAction(g.last, r) && now.Sub(g.at) < muSameAction && !now.Before(g.at) {

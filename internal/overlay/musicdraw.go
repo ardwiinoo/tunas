@@ -18,6 +18,10 @@ import (
 const (
 	muTxtPlaceholder = "Ketik judul atau artis, lalu Enter"
 	muTxtSearching   = "Mencari…"
+	muTxtFromSpotify = "dari Spotify"
+	muTxtUndo        = "Dihapus · Urungkan"
+	muTxtClear       = "Kosongkan"
+	muTxtSure        = "Yakin?"
 	muTxtTaken1      = music.TakenOverCard1
 	muTxtTaken2      = music.TakenOverCard2
 	muTxtReclaim     = "Ambil alih kembali"
@@ -44,11 +48,12 @@ var muTexts = []string{muTxtBusy, muTxtPlaceholder, muTxtSearching, muTxtQueue, 
 func MusicNeed() (w, h int) { return int(MuW + 2*muMargin), int(MuH + 2*muMargin) }
 
 var (
-	muMuted = colCalMuted
-	muSel   = colCalSel
-	muInk   = ColBubbleInk
-	muAccnt = ColLine
-	muTrack = hexColor(0xE1DED2, 255)
+	muMuted  = colCalMuted
+	muSel    = colCalSel
+	muInk    = ColBubbleInk
+	muAccnt  = ColLine
+	muTrack  = hexColor(0xE1DED2, 255)
+	muDanger = hexColor(0xF2C7C0, 255) // the row that a drag to the left would remove
 )
 
 // fillRect fills a rectangle of device pixels with an opaque colour: no allocation. The progress and
@@ -244,7 +249,7 @@ func DrawMusic(c *Canvas, card *MusicCard, cover *ImageCard, face font.Face, mea
 	x, y, w, h = at(l.VolIcon)
 	iconVolume(c, x, y, w, h, s, muInk)
 
-	// the queue: never the song that plays; at most five rows
+	// the queue: first the songs of Tunas, then the ones that come from Spotify; never the song that plays
 	put(muTxtQueue, l.QueueLabel.X, l.QueueLabel.Y, muInk)
 	if snap.QueueNote != "" {
 		room := l.QueueLabel.W - measure(muTxtQueue) - 8
@@ -253,21 +258,86 @@ func DrawMusic(c *Canvas, card *MusicCard, cover *ImageCard, face font.Face, mea
 		}
 		put(clip(snap.QueueNote, measure, room), l.QueueLabel.X+measure(muTxtQueue)+8, l.QueueLabel.Y, muMuted)
 	}
+	swRow, swDx := card.SwipeOffset()
 	switch {
 	case len(snap.Queue) == 0:
 		put(muTxtQueueEmpty, l.QueueRows[0].X+4, l.QueueRows[0].Y, muMuted)
 	default:
 		for i, q := range snap.Queue {
 			if i >= muQueue {
-				put(fmt.Sprintf("dan %d lagi", len(snap.Queue)-muQueue), l.QueueMore.X+4, l.QueueMore.Y, muMuted)
 				break
 			}
 			r := l.QueueRows[i]
-			tw := math.Min(measure(q.Title), r.W*0.6)
-			put(clip(q.Title, measure, tw), r.X+4, r.Y, muInk)
-			put(clip(q.Artist, measure, r.W-tw-14), r.X+4+tw+8, r.Y, muMuted)
+			dx := card.ShakeOffset(i)
+			if i == swRow {
+				dx = swDx
+				// the row turns "red" as it is dragged: the more, the more it shows that letting go removes it
+				frac := min(-swDx/math.Max(swipeAbs, r.W*swipeFrac), 1)
+				c.Fill(rr(r, 4), blend(muSel, muDanger, frac))
+			} else if i == card.HoverRow() || (i == card.SelRow() && card.Focus == MuFocusQueue) {
+				c.Fill(rr(r, 4), muSel)
+			}
+			rowColour := muInk
+			if q.FromSpotify {
+				rowColour = muMuted
+			}
+			right := r.W - 22
+			if q.FromSpotify {
+				right -= measure(muTxtFromSpotify) + 8
+			}
+			tw := math.Min(measure(q.Title), right*0.6)
+			put(clip(q.Title, measure, tw), r.X+4+dx, r.Y, rowColour)
+			put(clip(q.Artist, measure, right-tw-14), r.X+4+tw+8+dx, r.Y, muMuted)
+			switch {
+			case q.FromSpotify:
+				put(muTxtFromSpotify, r.X+r.W-measure(muTxtFromSpotify)-4, r.Y, muMuted)
+			case q.Locked: // handed to Spotify: a padlock, and the sentence is said when it is tried
+				x, y, w, h = at(Rect{X: r.X + r.W - 16, Y: r.Y + 2, W: 12, H: 14})
+				iconLock(c, x, y, w, h, s, muMuted)
+			case i == card.HoverRow() || (i == card.SelRow() && card.Focus == MuFocusQueue):
+				x, y, w, h = at(l.QueueDel(i))
+				iconClose(c, x, y, w, h, s, muInk)
+			}
+		}
+		if len(snap.Queue) > muQueue && !card.UndoShowing() {
+			put(fmt.Sprintf("dan %d lagi", len(snap.Queue)-muQueue), l.QueueMore.X+4, l.QueueMore.Y, muMuted)
 		}
 	}
+	if card.UndoShowing() {
+		put(muTxtUndo, l.UndoBtn().X+4, l.UndoBtn().Y, muAccnt)
+	}
+	if card.hasRemovable() {
+		label := muTxtClear
+		if card.ClearAsking() {
+			label = muTxtSure
+		}
+		cb := l.ClearBtn()
+		put(label, cb.X+cb.W-measure(label)-2, cb.Y, muAccnt)
+	}
+}
+
+// blend mixes two colours: f = 0 is a, f = 1 is b.
+func blend(a, b color.RGBA, f float64) color.RGBA {
+	f = min(max(f, 0), 1)
+	m := func(x, y uint8) uint8 { return uint8(float64(x)*(1-f) + float64(y)*f + 0.5) }
+	return color.RGBA{m(a.R, b.R), m(a.G, b.G), m(a.B, b.B), 255}
+}
+
+// iconLock is a small padlock: a body and a shackle.
+func iconLock(c *Canvas, x, y, w, h float32, s float64, col color.RGBA) {
+	var body Path
+	body.MoveTo(x+w*0.1, y+h*0.45)
+	body.LineTo(x+w*0.9, y+h*0.45)
+	body.LineTo(x+w*0.9, y+h*0.95)
+	body.LineTo(x+w*0.1, y+h*0.95)
+	body.Close()
+	c.Fill(&body, col)
+	var sh Path
+	sh.MoveTo(x+w*0.28, y+h*0.45)
+	sh.LineTo(x+w*0.28, y+h*0.3)
+	sh.QuadTo(x+w*0.5, y+h*0.02, x+w*0.72, y+h*0.3)
+	sh.LineTo(x+w*0.72, y+h*0.45)
+	c.Stroke(&sh, float32(1.4*s), col)
 }
 
 func (r Rect) shift(dx, dy float64) Rect { return Rect{X: r.X + dx, Y: r.Y + dy, W: r.W, H: r.H} }

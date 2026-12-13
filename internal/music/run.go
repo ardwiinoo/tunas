@@ -421,6 +421,9 @@ func (s *Service) Clear(confirm bool) string {
 	return fmt.Sprintf("%d lagu dihapus dari antrean Tunas.", s.tq.Clear())
 }
 
+// ClearNow empties the queue of Tunas at once: the card asked twice before it calls this.
+func (s *Service) ClearNow() int { return s.tq.Clear() }
+
 // Undo takes back the last removal (within UndoFor).
 func (s *Service) Undo() string {
 	if err := s.tq.Undo(s.now()); err != nil {

@@ -536,7 +536,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			return 0
 		}
 		if o.mc != nil {
-			o.musicKeyDown(wp, now)
+			o.musicKeyDown(wp, lp&(1<<30) != 0, now)
 			return 0
 		}
 		if o.cal != nil {
@@ -572,6 +572,9 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		if o.mc != nil {
 			if o.mc.Dragging() {
 				o.musicDrag(lp, now)
+			} else if x, y := o.musicPointer(lp); o.mc.Hover(x, y) { // the × of the row under the pointer shows
+				o.mcSig = ""
+				o.render(now)
 			}
 			return 0
 		}
