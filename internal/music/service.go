@@ -30,6 +30,8 @@ type Config struct {
 	ClientID  string
 	IdleClose time.Duration
 	Animate   bool
+	Handoff   time.Duration // the last seconds of a song in which the next one goes to Spotify (default 12 s)
+	WhenEmpty string        // WhenEmptyStop (default) or WhenEmptyContinue: what happens when the queue of Tunas is empty
 }
 
 // Service is the player. All of its methods may be called from any goroutine.
@@ -69,8 +71,12 @@ type Service struct {
 	modesDenied  bool       // Spotify answered 403 to repeat or shuffle: the buttons are hidden
 	qmu          sync.Mutex // one read of the queue at a time; see QueueRows
 	qcache       queueCache
-	added        []Track // what "/add" put in the queue and has not played yet (memory only)
-	vol          int     // the last volume set from here (percent), -1 unknown
+	tq           TunasQueue // the queue that Tunas owns (memory only)
+	pmu          sync.Mutex // the calls that change the player go one at a time
+	handing      bool       // a song is on its way to Spotify
+	stoppedFor   string     // the song that was stopped at its end (when_empty = stop)
+	clearAsk     time.Time  // when /clear asked "sure?"
+	vol          int        // the last volume set from here (percent), -1 unknown
 	annc         Announcer
 	shuf         bool // what /shuffle set last (Spotify's state is not read back)
 	covers       *Covers
@@ -85,6 +91,12 @@ type Service struct {
 func New(cfg Config, a *auth, log *slog.Logger) *Service {
 	if cfg.IdleClose <= 0 {
 		cfg.IdleClose = 15 * time.Minute
+	}
+	if cfg.Handoff <= 0 {
+		cfg.Handoff = DefaultHandoff * time.Second
+	}
+	if cfg.WhenEmpty == "" {
+		cfg.WhenEmpty = WhenEmptyStop
 	}
 	return &Service{cfg: cfg, log: log, auth: a, now: time.Now, vol: -1, mk: func() host { return &edgeHost{} },
 		api: "https://api.spotify.com/v1", audio: newAudioWatch(), stats: newAPIStats(), cmds: map[chan string]bool{}, covers: NewCovers(), fetch: safeCover}
@@ -197,7 +209,8 @@ func (s *Service) Close() {
 	h, srv, stop := s.host, s.srv, s.stopIdle
 	s.host, s.srv, s.stopIdle, s.showing = nil, nil, nil, false
 	s.deviceID = ""
-	s.results, s.added, s.hasNP, s.np = nil, nil, false, NowPlaying{} // nothing about songs is kept
+	s.results, s.hasNP, s.np = nil, false, NowPlaying{} // nothing about songs is kept
+	s.tq.Reset()
 	s.qcache = queueCache{}
 	s.modesDenied = false
 	s.covers.Clear()
@@ -234,6 +247,7 @@ func (s *Service) audioLoop(stop chan struct{}) {
 		select {
 		case <-t.C:
 			s.audioTick()
+			s.queueTick()
 		case <-stop:
 			return
 		}
@@ -568,7 +582,7 @@ func (s *Service) event(w http.ResponseWriter, r *http.Request) {
 		s.hasNP = hasTrack
 		s.np = NowPlaying{Title: title, Artist: artist, URI: uri, Cover: cover, Position: time.Duration(pos) * time.Millisecond,
 			Dur: time.Duration(dur) * time.Millisecond, Paused: paused, At: s.now(), Shuffle: shuf, Repeat: RepeatFromSDK(int(rep))}
-		s.dropAdded(uri)
+		s.tq.Played(uri) // the song that plays leaves the queue of Tunas
 		s.mu.Unlock()
 		if hasTrack && uri != "" && uri != prev {
 			s.trackChanged()
@@ -641,6 +655,10 @@ func (s *Service) cmdStream(w http.ResponseWriter, r *http.Request) {
 
 // call is one counted Web API call. The log gets the path and the status, never a query.
 func (s *Service) call(ctx context.Context, method, path string, q url.Values, body io.Reader) (int, []byte, error) {
+	if method != http.MethodGet { // the order of the calls that change the player is not guaranteed by Spotify: one at a time
+		s.pmu.Lock()
+		defer s.pmu.Unlock()
+	}
 	s.mu.Lock()
 	held := s.now().Before(s.holdTil)
 	s.mu.Unlock()
@@ -785,26 +803,77 @@ func (s *Service) Play(ctx context.Context, uri string) string {
 	return s.reply(status, err)
 }
 
-// Queue adds one track to the queue of Tunas, and to the local list of what was added (the
-// list that /queue shows when Spotify's own queue cannot be read).
+// Queue puts a song in the queue of Tunas. Nothing goes to Spotify now: the next song is handed over in the
+// last seconds of the one that plays (see queueTick), so that everything before that can still be removed.
+// When nothing plays and nothing waits there is no queue to wait in: the song starts at once.
 func (s *Service) Queue(ctx context.Context, tr Track) string {
-	id, ok := s.device()
-	if !ok {
+	if _, ok := s.device(); !ok {
 		return Message(ErrNoDevice)
 	}
-	status, _, err := s.call(ctx, http.MethodPost, "/me/player/queue", url.Values{"uri": {tr.URI}, "device_id": {id}}, nil)
-	if m := s.reply(status, err); m != "" {
-		return m
-	}
 	s.mu.Lock()
-	if len(s.added) < 50 {
-		s.added = append(s.added, tr)
-	}
+	idle := !s.hasNP || s.state == Siap
 	s.mu.Unlock()
+	if idle && s.tq.Len() == 0 {
+		return s.Play(ctx, tr.URI)
+	}
+	if err := s.tq.Add(tr); err != nil {
+		return "Antrean penuh (100 lagu). Hapus beberapa dulu."
+	}
 	s.qmu.Lock()
-	s.qcache = queueCache{} // the queue changed: the next read goes out
+	s.qcache = queueCache{}
 	s.qmu.Unlock()
 	return ""
+}
+
+// queueTick runs once a second. In the last Handoff seconds of the song it hands the next song of the queue to
+// Spotify (one call, once); when the queue is empty and the song is about to end it stops, if when_empty says so.
+// It does nothing while the song is paused or another device has the music.
+func (s *Service) queueTick() {
+	s.mu.Lock()
+	st, np, has, now := s.state, s.np, s.hasNP, s.now()
+	busy := s.handing
+	s.mu.Unlock()
+	if st != Memutar || !has || np.Paused || np.Dur <= 0 {
+		return
+	}
+	rem := np.Dur - (np.Position + now.Sub(np.At))
+	next, _, waiting := s.tq.NextToHand()
+	if !waiting {
+		if s.tq.Len() == 0 && s.cfg.WhenEmpty == WhenEmptyStop && rem > 0 && rem <= time.Second {
+			s.mu.Lock()
+			again := s.stoppedFor == np.URI
+			s.stoppedFor = np.URI
+			s.mu.Unlock()
+			if !again {
+				s.log.Info("music queue empty: stopped at the end of the song")
+				s.send(map[string]any{"cmd": "pause"})
+			}
+		}
+		return
+	}
+	if busy || !HandoffDue(rem, s.cfg.Handoff, true) {
+		return
+	}
+	id, ok := s.device()
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	s.handing = true
+	s.mu.Unlock()
+	go func() {
+		defer func() { s.mu.Lock(); s.handing = false; s.mu.Unlock() }()
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		status, _, err := s.call(ctx, http.MethodPost, "/me/player/queue", url.Values{"uri": {next.URI}, "device_id": {id}}, nil)
+		if err == nil && StatusCode(status) == "" {
+			s.tq.MarkHandedURI(next.URI)
+			s.qmu.Lock()
+			s.qcache = queueCache{} // Spotify's queue changed
+			s.qmu.Unlock()
+			s.log.Info("music queue: next song handed to Spotify")
+		}
+	}()
 }
 
 func (s *Service) reply(status int, err error) string {
@@ -826,16 +895,6 @@ func (s *Service) Playing() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.state == Memutar
-}
-
-// dropAdded forgets the first entry of the local "/add" list that is playing now (s.mu held).
-func (s *Service) dropAdded(uri string) {
-	for i, t := range s.added {
-		if t.URI == uri {
-			s.added = append(s.added[:i:i], s.added[i+1:]...)
-			return
-		}
-	}
 }
 
 // openLogin shows the Spotify login in an app window of the player's own profile (no tabs, no

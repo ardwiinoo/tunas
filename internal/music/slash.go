@@ -34,6 +34,9 @@ const (
 	KPlayText                     // play the first result of a search text
 	KAdd                          // add the first result of a search text to the queue
 	KQueueView                    // show the queue
+	KRemove                       // N: the number in the queue of Tunas
+	KClear                        // N: 1 when confirmed ("/clear ya")
+	KUndo                         // take back the last removal
 	KVolumeShow                   // show the volume
 	KShuffle                      // N: 1 on, 0 off, -1 toggle
 	KRepeat                       // Mode: off | track | context
@@ -117,6 +120,22 @@ func ParseSlash(name, args string) Cmd {
 		return Cmd{Kind: KAdd, Text: args}
 	case "queue":
 		return Cmd{Kind: KQueueView}
+	case "remove", "hapus":
+		n, err := strconv.Atoi(strings.TrimSpace(args))
+		if err != nil || n < 1 {
+			return usage("Pakai: /remove <nomor>, nomor dari /queue.")
+		}
+		return Cmd{Kind: KRemove, N: n}
+	case "clear", "kosongkan":
+		switch strings.ToLower(strings.TrimSpace(args)) {
+		case "":
+			return Cmd{Kind: KClear}
+		case "ya", "yes":
+			return Cmd{Kind: KClear, N: 1}
+		}
+		return usage("Pakai: /clear, lalu /clear ya untuk mengonfirmasi.")
+	case "undo", "urungkan":
+		return Cmd{Kind: KUndo}
 	case "np", "nowplaying":
 		return Cmd{Kind: KNow}
 	case "pause":

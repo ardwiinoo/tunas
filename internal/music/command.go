@@ -153,7 +153,7 @@ func ParseCommand(args string) Cmd {
 }
 
 // Help is the one text that lists the commands.
-const Help = "Musik: /play <judul|tautan|nomor> · /search <kata> · /add <judul> · /queue · /np · /pause · /resume · /skip · /prev · /volume 0-100 · /shuffle · /repeat off|track|context · /connect · /disconnect. /musik membuka ringkasan; perintah lama /musik <kata> tetap bisa."
+const Help = "Musik: /play <judul|tautan|nomor> · /search <kata> · /add <judul> · /queue · /remove <nomor> · /clear · /undo · /np · /pause · /resume · /skip · /prev · /volume 0-100 · /shuffle · /repeat off|track|context · /connect · /disconnect. /musik membuka ringkasan; perintah lama /musik <kata> tetap bisa."
 
 // FormatResults is the numbered list for the bubble.
 func FormatResults(rs []Track) string {

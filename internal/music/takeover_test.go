@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,10 +29,13 @@ func takeoverRig(t *testing.T) (*Service, *[]string, *atomic.Int32, *clockBox, f
 	return s, said, &puts, clk, ts.Close
 }
 
-type clockBox struct{ t time.Time }
+type clockBox struct {
+	mu sync.Mutex
+	t  time.Time
+}
 
-func (c *clockBox) Now() time.Time      { return c.t }
-func (c *clockBox) Add(d time.Duration) { c.t = c.t.Add(d) }
+func (c *clockBox) Now() time.Time      { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clockBox) Add(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
 
 func playing(s *Service) {
 	post(s, "state", map[string]any{"paused": false, "has_track": true, "uri": "u1", "position": float64(1000), "duration": float64(200000)})
