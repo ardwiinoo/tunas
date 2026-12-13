@@ -481,12 +481,58 @@ func (s *Service) spotifyQueue(ctx context.Context) ([]Track, bool) {
 	if err == nil && status == http.StatusOK {
 		if cur, r, parsed := ParseQueue(b); parsed {
 			n, distinct, same := QueueStats(cur, r)
-			s.log.Info("music queue read", "items", n, "distinct", distinct, "same_as_playing", same)
+			s.mu.Lock()
+			rep, shuf := s.np.Repeat, s.np.Shuffle // what the player says (the SDK), as an enum and a flag
+			s.mu.Unlock()
+			s.log.Info("music queue read", "items", n, "distinct", distinct, "same_as_playing", same, "repeat", rep, "shuffle", shuf)
+			s.qRepeatTrack = false
+			if n > 1 && distinct == 1 && same == n { // the same song many times: ask the account what repeat is
+				s.qRepeatTrack = s.repeatProbe(ctx)
+			}
+			if s.qRepeatTrack {
+				r = nil // proven: the copies are the repeat of the song, not a queue (the card says "Mengulang lagu")
+			}
 			rows, ok = r, true
 		}
 	}
 	s.qcache = queueCache{at: s.now(), rows: append([]Track(nil), rows...), ok: ok}
 	return rows, ok
+}
+
+// repeatProbe asks the account (GET /me/player) what repeat and shuffle are, only when the queue showed the same
+// song many times, and at most once a minute. It logs enums only. It returns true when repeat is "track": then the
+// copies are explained.
+func (s *Service) repeatProbe(ctx context.Context) bool {
+	if now := s.now(); !s.repeatAt.IsZero() && now.Sub(s.repeatAt) < time.Minute {
+		return s.repeatWas
+	}
+	s.repeatAt = s.now()
+	status, b, err := s.call(ctx, http.MethodGet, "/me/player", nil, nil)
+	if err != nil || status != http.StatusOK {
+		return false
+	}
+	var p struct {
+		Repeat  string `json:"repeat_state"`
+		Shuffle bool   `json:"shuffle_state"`
+	}
+	if json.Unmarshal(b, &p) != nil {
+		return false
+	}
+	switch p.Repeat {
+	case "off", "track", "context":
+	default:
+		p.Repeat = "?"
+	}
+	s.log.Info("music repeat probe", "repeat_state", p.Repeat, "shuffle_state", p.Shuffle)
+	s.repeatWas = p.Repeat == "track"
+	return s.repeatWas
+}
+
+// RepeatingTrack says that the queue of Spotify is only the repeat of the song that plays ("Mengulang lagu").
+func (s *Service) RepeatingTrack() bool {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	return s.qRepeatTrack
 }
 
 // ParseQueue reads the answer of GET /me/player/queue: the song playing and the songs after it.

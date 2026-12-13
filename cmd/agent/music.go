@@ -138,6 +138,8 @@ func (m *musicControl) QueueRows(ctx context.Context) ([]overlay.MusicRow, strin
 	note := ""
 	if !spotifyOK {
 		note = music.QueueNote
+	} else if m.s.RepeatingTrack() {
+		note = "Mengulang lagu."
 	}
 	return out, note, true
 }

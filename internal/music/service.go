@@ -38,10 +38,13 @@ type Config struct {
 
 // Service is the player. All of its methods may be called from any goroutine.
 type Service struct {
-	retrying   bool                // an automatic reconnect is waiting (maybeRetry)
-	retrySleep func(time.Duration) // tests: no real waiting
-	online     func() bool         // tests: is the network up
-	Notify     func(text string)   // a line for the owner (a bubble); never a title
+	qRepeatTrack bool      // the queue read was the repeat of one song (guarded by qmu)
+	repeatAt     time.Time // the last GET /me/player for repeat (guarded by qmu)
+	repeatWas    bool
+	retrying     bool                // an automatic reconnect is waiting (maybeRetry)
+	retrySleep   func(time.Duration) // tests: no real waiting
+	online       func() bool         // tests: is the network up
+	Notify       func(text string)   // a line for the owner (a bubble); never a title
 	// OnTrack is called once per change of song, after the debounce of one second (Fase 22d). The
 	// song is in memory only; the receiver decides whether the card may show.
 	OnTrack func(NowPlaying)

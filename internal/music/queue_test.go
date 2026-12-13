@@ -100,3 +100,44 @@ func TestQueueReadsTogetherShareOneCall(t *testing.T) {
 		t.Fatalf("three reads together made %d calls", gets.Load())
 	}
 }
+
+// The owner's log: a queue of ten copies of the song that plays. The cause is asked of the account; the copies
+// are folded into "Mengulang lagu" only when repeat is "track", and kept as they are when it is not.
+func TestTenCopiesOfTheSongAreExplainedOnlyWhenRepeatIsTrack(t *testing.T) {
+	for _, tc := range []struct {
+		repeat   string
+		wantRows int
+		wantNote bool
+	}{{"track", 0, true}, {"off", 10, false}} {
+		body := `{"currently_playing":{"name":"Now","uri":"u0"},"queue":[` + strings.TrimSuffix(strings.Repeat(`{"name":"Now","uri":"u0","artists":[{"name":"X"}]},`, 10), ",") + `]}`
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/me/player/queue":
+				_, _ = w.Write([]byte(body))
+			case "/me/player":
+				_, _ = w.Write([]byte(`{"repeat_state":"` + tc.repeat + `","shuffle_state":false,"item":{"name":"SECRET TITLE"}}`))
+			default:
+				w.WriteHeader(204)
+			}
+		}))
+		s, logs, _, _ := newSvc(t)
+		s.api = ts.URL
+		s.auth.tok = tokens{Access: "TOK", Refresh: "R", Expires: time.Now().Add(time.Hour)}
+		s.state, s.deviceID = Siap, "dev1"
+		post(s, "state", map[string]any{"paused": false, "has_track": true, "uri": "u0", "position": float64(1000), "duration": float64(200000)})
+		rows, ok := s.QueueList(context.Background())
+		spotify := 0
+		for _, r := range rows {
+			if r.FromSpotify {
+				spotify++
+			}
+		}
+		if !ok || spotify != tc.wantRows || s.RepeatingTrack() != tc.wantNote {
+			t.Fatalf("repeat=%s: rows=%d note=%v ok=%v", tc.repeat, spotify, s.RepeatingTrack(), ok)
+		}
+		if l := logs.String(); !strings.Contains(l, "repeat_state="+tc.repeat) || !strings.Contains(l, "same_as_playing=10") || strings.Contains(l, "SECRET") || strings.Contains(l, "Now") {
+			t.Fatalf("log: %s", l)
+		}
+		ts.Close()
+	}
+}

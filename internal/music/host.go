@@ -133,6 +133,9 @@ func (h *edgeHost) Start(pageURL string, show bool) error {
 			kept = append(kept, a)
 		}
 	}
+	if h.off["gpu"] { // the diagnosis: the GPU process switched off
+		kept = append(kept, "--disable-gpu")
+	}
 	if os.Getenv("TUNAS_MUSIC_DEBUG") == "1" { // the DevTools probe (cdp.go): a debugging port on 127.0.0.1, for the diagnosis only
 		_ = os.Remove(filepath.Join(h.dir, "DevToolsActivePort"))
 		kept = append(kept, "--remote-debugging-port=0")
@@ -198,7 +201,7 @@ func killProfile(dir string) {
 }
 
 // offFromEnv reads TUNAS_MUSIC_OFF, a comma list that switches parts of the player off to find which one
-// silences it: memflags, ext, sync, limit, guard, job. Unset in normal use.
+// silences it: memflags, ext, sync, limit, guard, job; hide shows the window; gpu adds --disable-gpu. Unset in normal use.
 func offFromEnv(v string) map[string]bool {
 	m := map[string]bool{}
 	for _, f := range strings.Split(v, ",") {
