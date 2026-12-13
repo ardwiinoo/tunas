@@ -133,11 +133,20 @@ type MusicCard struct {
 	Msg     string // a line of trouble or "Tidak ada hasil."
 	Snap    MusicSnap
 
+	// OX and OY are where the card stands in its window (logical px); the glue sets them from the size
+	// of the window, the drawing and the clicks use the same ones.
+	OX, OY float64
+
 	dragVol bool
 }
 
+// PointerAt turns a pointer position in device px of the window into the logical px of the card.
+func (c *MusicCard) PointerAt(devX, devY, s float64) (x, y float64) {
+	return devX/s - c.OX, devY/s - c.OY
+}
+
 // NewMusicCard opens a card with the keys going to the search box.
-func NewMusicCard() *MusicCard { return &MusicCard{Focus: MuFocusSearch} }
+func NewMusicCard() *MusicCard { return &MusicCard{Focus: MuFocusSearch, OX: muMargin, OY: muMargin} }
 
 // Typing says that the owner is writing in the search box: it has text. Space then is a space of
 // the text and not "pause".

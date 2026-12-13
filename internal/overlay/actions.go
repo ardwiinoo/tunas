@@ -188,7 +188,7 @@ func musicItems(m MusicMenu) []MenuItem {
 		{ID: CmdMusicClose, Text: closeText, Grayed: !m.Running},
 		{Sep: true},
 		{ID: CmdMusicNow, Text: "Sedang diputar", Grayed: !m.Ready},
-		{ID: CmdMusicPanel, Text: "Buka panel musik"},
+		{ID: CmdMusicPanel, Text: "Buka kartu musik"},
 		{ID: CmdMusicSearch, Text: "Cari lagu…"},
 		{ID: CmdMusicContinue, Text: "Lanjutkan musik di Tunas", Grayed: !m.Ready},
 		{Sep: true},

@@ -739,3 +739,10 @@ func (s *Service) openLogin() {
 		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", "http://"+Addr+"/login").Start()
 	}
 }
+
+// Volume is the last volume set from here, in percent (-1: not set yet).
+func (s *Service) Volume() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.vol
+}

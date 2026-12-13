@@ -59,16 +59,16 @@ func fillRect(img *image.RGBA, x0, y0, x1, y1 int, col color.RGBA) {
 }
 
 // px turns a logical rectangle of the card into device pixels (the card is at the margin).
-func (r Rect) px(s float64) (x0, y0, x1, y1 int) {
-	return int(math.Round((r.X + muMargin) * s)), int(math.Round((r.Y + muMargin) * s)),
-		int(math.Round((r.X + r.W + muMargin) * s)), int(math.Round((r.Y + r.H + muMargin) * s))
+func (r Rect) px(s, ox, oy float64) (x0, y0, x1, y1 int) {
+	return int(math.Round((r.X + ox) * s)), int(math.Round((r.Y + oy) * s)),
+		int(math.Round((r.X + r.W + ox) * s)), int(math.Round((r.Y + r.H + oy) * s))
 }
 
 // DrawMusicBar draws the progress bar and the volume bar again: the part that moves. It allocates nothing.
 func DrawMusicBar(img *image.RGBA, card *MusicCard, s float64, now time.Time) {
 	l := card.Layout()
 	bar := func(r Rect, frac float64) {
-		x0, y0, x1, y1 := r.px(s)
+		x0, y0, x1, y1 := r.px(s, card.OX, card.OY)
 		fillRect(img, x0, y0, x1, y1, muTrack)
 		fillRect(img, x0, y0, x0+int(float64(x1-x0)*min(max(frac, 0), 1)), y1, muAccnt)
 	}
@@ -84,7 +84,7 @@ func DrawMusicBar(img *image.RGBA, card *MusicCard, s float64, now time.Time) {
 func DrawMusic(c *Canvas, card *MusicCard, cover *ImageCard, face font.Face, measure func(string) float64, s float64, now time.Time) {
 	c.Clear()
 	l := card.Layout()
-	ox, oy := muMargin, muMargin
+	ox, oy := card.OX, card.OY
 	f := func(v float64) float32 { return float32(v * s) }
 	bg := roundRectPath(f(ox), f(oy), f(MuW), f(MuH), f(BubbleRadius))
 	c.Fill(bg, ColBubble)

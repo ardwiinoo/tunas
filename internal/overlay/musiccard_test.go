@@ -279,10 +279,6 @@ func TestCardStatesFromTheAnswers(t *testing.T) {
 
 // deviceClick is a click as the window gets it: device pixels from the corner of the window, with the
 // margin of the card; the glue divides by the scale and takes the margin off before Click.
-func logicalOf(devX, devY float64, s float64) (float64, float64) {
-	return devX/s - muMargin, devY/s - muMargin
-}
-
 func centre(r Rect) (float64, float64) { return r.X + r.W/2, r.Y + r.H/2 }
 
 func TestClicksOnEveryButtonOnEveryScale(t *testing.T) {
@@ -294,7 +290,7 @@ func TestClicksOnEveryButtonOnEveryScale(t *testing.T) {
 		click := func(r Rect) MuReq {
 			x, y := centre(r)
 			dx, dy := (x+muMargin)*s, (y+muMargin)*s // the device pixel the owner pressed
-			return c.Click(logicalOf(dx, dy, s))
+			return c.Click(c.PointerAt(dx, dy, s))
 		}
 		for name, tc := range map[string]struct {
 			r    Rect

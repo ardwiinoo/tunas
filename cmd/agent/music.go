@@ -86,6 +86,57 @@ func (m *musicControl) Slash(ctx context.Context, name, args string) string {
 	return m.s.Slash(ctx, name, args)
 }
 
+// Snapshot is what the card shows of the player, from memory.
+func (m *musicControl) Snapshot() overlay.MusicSnap {
+	st := m.s.Status()
+	snap := overlay.MusicSnap{Conn: music.ConnLine(st), Volume: m.s.Volume()}
+	if np, ok := m.s.Now(); ok {
+		snap.HasTrack, snap.Paused, snap.Title, snap.Artist, snap.CoverURL = true, np.Paused, np.Title, np.Artist, np.Cover
+		snap.Pos, snap.Dur, snap.At = np.Position, np.Dur, np.At
+	}
+	return snap
+}
+
+func rowsOf(ts []music.Track) []overlay.MusicRow {
+	out := make([]overlay.MusicRow, 0, len(ts))
+	for _, t := range ts {
+		out = append(out, overlay.MusicRow{Title: t.Title, Artist: t.Artist, URI: t.URI})
+	}
+	return out
+}
+
+func (m *musicControl) Search(ctx context.Context, text string) ([]overlay.MusicRow, string) {
+	ts, msg := m.s.Search(ctx, text)
+	return rowsOf(ts), msg
+}
+
+func (m *musicControl) PlayRow(ctx context.Context, r overlay.MusicRow) string {
+	return m.s.Play(ctx, r.URI)
+}
+
+func (m *musicControl) AddRow(ctx context.Context, r overlay.MusicRow) string {
+	return m.s.Queue(ctx, music.Track{Title: r.Title, Artist: r.Artist, URI: r.URI})
+}
+
+func (m *musicControl) QueueRows(ctx context.Context) ([]overlay.MusicRow, string, bool) {
+	ts, local, ok := m.s.QueueRows(ctx)
+	note := ""
+	if local {
+		note = music.QueueNote
+	}
+	return rowsOf(ts), note, ok
+}
+
+func (m *musicControl) SetVolume(pct int) { m.s.SetVolume(float64(pct) / 100) }
+
+func (m *musicControl) Cover(ctx context.Context, url string) []byte {
+	if !m.artworkOn() || url == "" {
+		return nil
+	}
+	b, _ := m.s.Cover(ctx, url)
+	return b
+}
+
 func (m *musicControl) Menu() overlay.MusicMenu {
 	st := m.s.Status()
 	label := map[music.State]string{music.Mati: "Musik: mati", music.Mulai: "Musik: menyambung…", music.Siap: "Musik: siap",
@@ -131,12 +182,6 @@ func (m *musicControl) Do(cmd int) {
 		} else {
 			m.ov.Say("Belum ada lagu yang diputar.", 5*time.Second)
 		}
-	case overlay.CmdMusicPanel:
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-			defer cancel()
-			m.ov.Say(m.s.Panel(ctx), 15*time.Second)
-		}()
 	case overlay.CmdMusicAnnounce:
 		m.toggle("announce", m.announceOn())
 	case overlay.CmdMusicArtwork:
