@@ -17,6 +17,7 @@ import (
 type Canvas struct {
 	Img    *image.RGBA
 	z      *vector.Rasterizer
+	src    image.Uniform
 	ox, oy float32 // where the window of the shape being drawn starts
 }
 
@@ -122,7 +123,8 @@ func (c *Canvas) ln(x, y float32) { c.z.LineTo(x-c.ox, y-c.oy) }
 
 func (c *Canvas) draw(col color.RGBA, w window) {
 	c.z.DrawOp = draw.Over
-	c.z.Draw(c.Img, image.Rect(w.x0, w.y0, w.x1, w.y1), image.NewUniform(col), image.Point{})
+	c.src.C = col // one colour source for the canvas: no allocation per path
+	c.z.Draw(c.Img, image.Rect(w.x0, w.y0, w.x1, w.y1), &c.src, image.Point{})
 }
 
 // Fill fills p (nonzero/abs winding) with col (premultiplied).
