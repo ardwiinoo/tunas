@@ -152,6 +152,7 @@ const (
 	CmdMusicClose
 	CmdMusicShuffle
 	CmdMusicRepeat
+	CmdMusicReclaim
 	CmdCharacter
 	CmdLog
 	CmdConfigDir

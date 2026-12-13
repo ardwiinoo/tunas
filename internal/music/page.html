@@ -73,6 +73,7 @@ es.onmessage = async (m) => {
   if (!player) return;
   switch (c.cmd) {
     case "toggle": await player.togglePlay(); break;
+    case "audio": player.activateElement(); report("audio_resume", {ms: ms()}); break; // the audio of the page may be suspended
     case "pause": await player.pause(); break;
     case "resume": await player.resume(); break;
     case "next": await player.nextTrack(); break;

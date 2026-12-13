@@ -69,5 +69,8 @@ func (s *Service) StatusLine(ctx context.Context) string {
 	if ws, priv, n := s.HostMemoryFull(ctx); n > 0 {
 		line += fmt.Sprintf(" · jendela pemutar %d MB (%d proses, privat %d MB)", ws, n, priv)
 	}
+	if a := AudioLine(st.Audio); a != "" {
+		line += " · " + a
+	}
 	return line
 }

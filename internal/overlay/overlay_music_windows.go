@@ -139,6 +139,8 @@ func (o *Overlay) musicRequest(r MuReq, now time.Time) {
 		m.Do(CmdMusicNext)
 	case MuPrev:
 		m.Do(CmdMusicPrev)
+	case MuReclaim:
+		m.Do(CmdMusicReclaim)
 	case MuShuffle:
 		m.Do(CmdMusicShuffle)
 	case MuRepeat:
@@ -218,8 +220,8 @@ func (o *Overlay) tickMusic(now time.Time) {
 		o.musicQueue()
 	}
 	o.mc.Update(snap)
-	sig := fmt.Sprintf("%v|%v|%s|%s|%d|%d|%v|%d|%d", snap.Conn, snap.Paused, snap.Title, snap.Artist, snap.Volume, len(snap.Queue),
-		snap.HasTrack, int64(snap.Position(now)/time.Second), o.mc.State)
+	sig := fmt.Sprintf("%v|%v|%s|%s|%d|%d|%v|%d|%d|%v%v%v|%v|%s", snap.Conn, snap.Paused, snap.Title, snap.Artist, snap.Volume, len(snap.Queue),
+		snap.HasTrack, int64(snap.Position(now)/time.Second), o.mc.State, snap.Taken, snap.Silent, snap.GaveUp, snap.Shuffle, snap.Repeat)
 	if sig != o.mcSig {
 		o.mcSig = sig
 		o.render(now)

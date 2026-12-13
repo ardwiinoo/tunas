@@ -96,7 +96,8 @@ func (m *musicControl) Slash(ctx context.Context, name, args string) string {
 // Snapshot is what the card shows of the player, from memory.
 func (m *musicControl) Snapshot() overlay.MusicSnap {
 	st := m.s.Status()
-	snap := overlay.MusicSnap{Conn: music.ConnLine(st), Volume: m.s.Volume(), Modes: m.s.ModesAvailable()}
+	snap := overlay.MusicSnap{Conn: music.ConnLine(st), Volume: m.s.Volume(), Modes: m.s.ModesAvailable(),
+		Taken: st.State == music.DiambilAlih, Silent: st.Audio == music.AudioSilent, GaveUp: st.AudioGaveUp}
 	if np, ok := m.s.Now(); ok {
 		snap.HasTrack, snap.Paused, snap.Title, snap.Artist, snap.CoverURL = true, np.Paused, np.Title, np.Artist, np.Cover
 		snap.Pos, snap.Dur, snap.At = np.Position, np.Dur, np.At
@@ -148,7 +149,7 @@ func (m *musicControl) Cover(ctx context.Context, url string) []byte {
 func (m *musicControl) Menu() overlay.MusicMenu {
 	st := m.s.Status()
 	label := map[music.State]string{music.Mati: "Musik: mati", music.Mulai: "Musik: menyambung…", music.Siap: "Musik: siap",
-		music.Memutar: "Musik: memutar", music.Jeda: "Musik: jeda", music.Galat: "Musik: bermasalah"}[st.State]
+		music.Memutar: "Musik: memutar", music.Jeda: "Musik: jeda", music.Galat: "Musik: bermasalah", music.DiambilAlih: "Musik: diputar di perangkat lain"}[st.State]
 	if st.State == music.Galat && st.NeedLogin {
 		label = "Musik: perlu masuk Spotify lagi"
 	}
@@ -181,6 +182,8 @@ func (m *musicControl) Do(cmd int) {
 		m.s.Previous()
 	case overlay.CmdMusicShuffle:
 		go m.s.ToggleShuffle(context.Background()) // a call to the Web API: not on the UI thread
+	case overlay.CmdMusicReclaim:
+		go m.s.Reclaim(context.Background()) // the owner asked for it: the only way the music comes back
 	case overlay.CmdMusicRepeat:
 		go m.s.CycleRepeat(context.Background())
 	case overlay.CmdMusicWindow:

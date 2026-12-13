@@ -46,6 +46,9 @@ type MusicSnap struct {
 	Shuffle   bool   // the real state of the player
 	Repeat    string // music.RepeatOff, RepeatContext or RepeatTrack
 	Modes     bool   // Spotify lets this app set them: the two buttons show
+	Taken     bool   // another device plays: Tunas stopped (Fase 22g, C)
+	Silent    bool   // playing but no sound (Fase 22g, A)
+	GaveUp    bool   // the repairs of the sound did not help: "Sambungkan ulang"
 }
 
 // Position is where the song is at now: it moves on only while it plays.
@@ -118,6 +121,7 @@ const (
 	MuVolume
 	MuShuffle
 	MuRepeat
+	MuReclaim
 )
 
 // MuReq is one request.
@@ -319,6 +323,7 @@ type MuLayout struct {
 	Shuffle, Repeat      Rect
 	ModeText             Rect // "Acak: nyala · Ulang: lagu", on the line of the queue label
 	VolIcon, VolBar      Rect
+	NoticeBtn            Rect // the button of the notice that takes the place of the song: reclaim, reconnect
 	QueueLabel           Rect
 	QueueRows            [muQueue]Rect
 	QueueMore            Rect
@@ -349,6 +354,7 @@ func (c *MusicCard) Layout() MuLayout {
 	l.Title = Rect{X: tx, Y: y, W: tw, H: LineHeight}
 	l.Artist = Rect{X: tx, Y: y + 22, W: tw, H: LineHeight}
 	l.Bar = Rect{X: tx, Y: y + 50, W: tw, H: 6}
+	l.NoticeBtn = Rect{X: tx, Y: y + 46, W: tw, H: 26}
 	l.TimeL = Rect{X: tx, Y: y + 56, W: 50, H: 16}
 	l.TimeR = Rect{X: MuW - muPad - 50, Y: y + 56, W: 50, H: 16}
 	y += 72 + 8
@@ -388,9 +394,16 @@ type muHit struct {
 func (c *MusicCard) hit(x, y float64) muHit {
 	l := c.Layout()
 	conn := c.Snap.Conn
+	off := c.Snap.Taken // another device plays: the controls of the song do nothing and are drawn faint
 	switch {
 	case l.CloseBtn.Contains(x, y):
 		return muHit{Req: MuReq{Kind: MuClose}}
+	case c.Snap.Taken && l.NoticeBtn.Contains(x, y):
+		return muHit{Req: MuReq{Kind: MuReclaim}}
+	case c.Snap.GaveUp && !c.Snap.Taken && l.NoticeBtn.Contains(x, y):
+		return muHit{Req: MuReq{Kind: MuConnect}}
+	case off && (l.Prev.Contains(x, y) || l.Toggle.Contains(x, y) || l.Next.Contains(x, y) || l.Shuffle.Contains(x, y) || l.Repeat.Contains(x, y)):
+		return muHit{}
 	case l.ConnectBtn.Contains(x, y):
 		if conn.Kind == music.ConnOn || conn.Kind == music.ConnConnecting {
 			return muHit{Req: MuReq{Kind: MuDisconnect}}
@@ -510,7 +523,7 @@ func (c *MusicCard) Dragging() bool { return c.dragVol }
 func MusicCardStrings() []string {
 	out := []string{"Cari lagu", "Ketik judul lalu Enter", "Tidak ada hasil.", "Mencari…", "Antrean", "Antrean kosong", "Masuk ke Spotify",
 		"Connect", "Disconnect", "Putuskan", "Sambungkan", "Belum ada lagu yang diputar", "dan 99 lagi", "0:00", "9:59",
-		"Antrean Spotify tidak bisa dibaca; ini hanya lagu yang kamu tambahkan lewat Tunas.", "Tambah ke antrean", "Volume", music.RepeatText(music.RepeatOff), music.RepeatText(music.RepeatContext), music.RepeatText(music.RepeatTrack), music.ShuffleText(true), music.ShuffleText(false), " · "}
+		"Antrean Spotify tidak bisa dibaca; ini hanya lagu yang kamu tambahkan lewat Tunas.", "Tambah ke antrean", "Volume", music.TakenOverCard1, music.TakenOverCard2, "Ambil alih kembali", "Senyap", "Cek perangkat keluaran dan mixer volume Windows.", "Sambungkan ulang", music.RepeatText(music.RepeatOff), music.RepeatText(music.RepeatContext), music.RepeatText(music.RepeatTrack), music.ShuffleText(true), music.ShuffleText(false), " · "}
 	out = append(out, music.QueueNote)
 	for _, code := range []string{music.ErrNoPremium, music.ErrNoWidevine, music.ErrAuth, music.ErrConnectHang, music.ErrNetwork,
 		music.ErrPlayback, music.ErrHost, music.ErrPort, music.ErrQuota, music.ErrNoDevice, "lain"} {

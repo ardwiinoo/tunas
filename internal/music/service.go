@@ -61,21 +61,24 @@ type Service struct {
 	stopIdle  chan struct{}
 	autoPlay  bool // play when the device is ready (the owner asked to continue)
 
-	cache       searchCache
-	results     []Track    // the last search, for "/play 2"; memory only
-	modesDenied bool       // Spotify answered 403 to repeat or shuffle: the buttons are hidden
-	qmu         sync.Mutex // one read of the queue at a time; see QueueRows
-	qcache      queueCache
-	added       []Track // what "/add" put in the queue and has not played yet (memory only)
-	vol         int     // the last volume set from here (percent), -1 unknown
-	annc        Announcer
-	shuf        bool // what /shuffle set last (Spotify's state is not read back)
-	covers      *Covers
-	fetch       func(ctx context.Context, url string) ([]byte, error) // the safe picture fetcher (a fake in tests)
-	np          NowPlaying                                            // memory only
-	hasNP       bool
-	holdTil     time.Time // after a 429: no Web API call before this
-	lastTick    time.Time
+	cache        searchCache
+	results      []Track // the last search, for "/play 2"; memory only
+	audio        *AudioWatch
+	lastTakeover time.Time // when Tunas last moved the music to itself (the 5 s gap between takeovers)
+	takenAt      time.Time
+	modesDenied  bool       // Spotify answered 403 to repeat or shuffle: the buttons are hidden
+	qmu          sync.Mutex // one read of the queue at a time; see QueueRows
+	qcache       queueCache
+	added        []Track // what "/add" put in the queue and has not played yet (memory only)
+	vol          int     // the last volume set from here (percent), -1 unknown
+	annc         Announcer
+	shuf         bool // what /shuffle set last (Spotify's state is not read back)
+	covers       *Covers
+	fetch        func(ctx context.Context, url string) ([]byte, error) // the safe picture fetcher (a fake in tests)
+	np           NowPlaying                                            // memory only
+	hasNP        bool
+	holdTil      time.Time // after a 429: no Web API call before this
+	lastTick     time.Time
 }
 
 // New makes the service; nothing runs until Connect.
@@ -84,7 +87,7 @@ func New(cfg Config, a *auth, log *slog.Logger) *Service {
 		cfg.IdleClose = 15 * time.Minute
 	}
 	return &Service{cfg: cfg, log: log, auth: a, now: time.Now, vol: -1, mk: func() host { return &edgeHost{} },
-		api: "https://api.spotify.com/v1", stats: newAPIStats(), cmds: map[chan string]bool{}, covers: NewCovers(), fetch: safeCover}
+		api: "https://api.spotify.com/v1", audio: newAudioWatch(), stats: newAPIStats(), cmds: map[chan string]bool{}, covers: NewCovers(), fetch: safeCover}
 }
 
 // Status is the snapshot for the menu.
@@ -92,7 +95,11 @@ func (s *Service) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	in, _, _ := s.auth.Status()
-	return Status{State: s.state, LoggedIn: in, Code: s.code, APICalls: s.stats.LastHour(), WindowOn: s.showing, NeedLogin: s.code == ErrAuth}
+	st := Status{State: s.state, LoggedIn: in, Code: s.code, APICalls: s.stats.LastHour(), WindowOn: s.showing, NeedLogin: s.code == ErrAuth}
+	if s.audio != nil {
+		st.Audio, st.AudioGaveUp = s.audio.State(), s.audio.GaveUp()
+	}
+	return st
 }
 
 func (s *Service) say(text string) {
@@ -160,6 +167,7 @@ func (s *Service) serve() error {
 	go func() { _ = s.srv.Serve(ln) }()
 	s.stopIdle = make(chan struct{})
 	go s.idleLoop(s.stopIdle)
+	go s.audioLoop(s.stopIdle)
 	return nil
 }
 
@@ -215,6 +223,49 @@ func (s *Service) Show(on bool) {
 		s.startHost(on)
 		s.setState(Mulai, "")
 	}
+}
+
+// audioLoop looks at the sound once a second, but only reads anything while Tunas is the active device and
+// a song plays: paused, closed or taken over by another device, it does nothing at all.
+func (s *Service) audioLoop(stop chan struct{}) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-t.C:
+			s.audioTick()
+		case <-stop:
+			return
+		}
+	}
+}
+
+func (s *Service) audioTick() {
+	if s.audio == nil || s.audio.Sess == nil {
+		return
+	}
+	s.mu.Lock()
+	playing := s.state == Memutar && s.hasNP && !s.np.Paused
+	h := s.host
+	s.mu.Unlock()
+	if h != nil {
+		s.audio.Pids = func() map[uint32]bool {
+			m := map[uint32]bool{}
+			if p, ok := h.(interface{ Pids() []uint32 }); ok {
+				for _, pid := range p.Pids() {
+					m[pid] = true
+				}
+			}
+			return m
+		}
+	} else {
+		playing = false
+	}
+	s.audio.Tick(s.now(), playing, AudioActions{
+		Resume: func() { s.send(map[string]any{"cmd": "audio"}) },
+		Say:    s.say,
+		Log:    func(ev string) { s.log.Info("music " + ev) },
+	})
 }
 
 // idleLoop closes the host when no music has played for the idle time.
@@ -281,6 +332,9 @@ func (s *Service) control(cmd string) {
 		s.Connect(false)
 		return
 	}
+	if st == DiambilAlih {
+		return // another device plays: the card says so, and Tunas does not take the music back on its own
+	}
 	s.send(map[string]any{"cmd": cmd})
 }
 
@@ -292,14 +346,30 @@ func (s *Service) SetVolume(v float64) {
 	s.send(map[string]any{"cmd": "vol", "value": min(max(v, 0), 1)})
 }
 
+// takeoverAllowed says whether Tunas may move the music to itself now: never twice within ReclaimGap, so
+// that Tunas and the Spotify app cannot fight over the account.
+func (s *Service) takeoverAllowed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	if !s.lastTakeover.IsZero() && now.Sub(s.lastTakeover) >= 0 && now.Sub(s.lastTakeover) < ReclaimGap {
+		return false
+	}
+	s.lastTakeover = now
+	return true
+}
+
 // Continue moves what plays on the owner's account to Tunas (one Web API call), or starts the
-// last context there. It needs the device to be ready.
+// last context there. It needs the device to be ready. It runs only when the owner asked for it.
 func (s *Service) Continue(ctx context.Context) {
 	s.mu.Lock()
 	id, st := s.deviceID, s.state
 	s.mu.Unlock()
 	if id == "" || st == Mulai || st == Mati {
 		s.say(Message(ErrNoDevice))
+		return
+	}
+	if !s.takeoverAllowed() {
 		return
 	}
 	body := fmt.Sprintf(`{"device_ids":[%q],"play":true}`, id)
@@ -311,8 +381,16 @@ func (s *Service) Continue(ctx context.Context) {
 		s.say(Message(ErrQuota))
 	case status == 404 || status == 403:
 		s.say("Belum ada yang bisa dilanjutkan. Putar sesuatu di Spotify, lalu pilih perangkat Tunas.")
+	default:
+		if st == DiambilAlih {
+			s.log.Info("music reclaim sent")
+			s.say(ReclaimedBubble)
+		}
 	}
 }
+
+// Reclaim is the button "Ambil alih kembali": the owner moves the music back to Tunas.
+func (s *Service) Reclaim(ctx context.Context) { s.Continue(ctx) }
 
 // ---- the local server ----
 
@@ -504,6 +582,12 @@ func (s *Service) event(w http.ResponseWriter, r *http.Request) {
 		return // the cause is already known: the owner must log in again
 	}
 	st, code := Apply(cur, e.Name, paused, hasTrack, msg)
+	if null, _ := e.Data["null"].(bool); e.Name == "state" && null && (cur == Memutar || cur == Jeda) {
+		// the SDK gives an empty state when this device is no longer the active one: someone else plays
+		st, code = DiambilAlih, ""
+	} else if cur == DiambilAlih && e.Name == "state" && hasTrack && st != Galat {
+		s.log.Info("music reclaimed") // the owner moved the music back (the button, /play or the device menu of Spotify)
+	}
 	if e.Name == "ready" {
 		if id, ok := e.Data["device_id"].(string); ok {
 			s.mu.Lock()
@@ -517,6 +601,13 @@ func (s *Service) event(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if st != cur || code != "" {
+		if st == DiambilAlih {
+			s.mu.Lock()
+			s.takenAt = s.now()
+			s.mu.Unlock()
+			s.log.Info("music taken over") // no device name, no title
+			s.say(TakenOverBubble)
+		}
 		s.setState(st, code)
 		if st == Galat {
 			s.say(Message(code))
@@ -667,6 +758,14 @@ func (s *Service) Search(ctx context.Context, text string) ([]Track, string) {
 	return out, ""
 }
 
+// deviceOrTaken is device, and also the device that another one has taken the music from: /play and the
+// button move the music back to it on purpose.
+func (s *Service) deviceOrTaken() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deviceID, s.deviceID != "" && (s.state == Siap || s.state == Memutar || s.state == Jeda || s.state == DiambilAlih)
+}
+
 func (s *Service) device() (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -675,9 +774,12 @@ func (s *Service) device() (string, bool) {
 
 // Play plays one track on Tunas. Returns the message for the owner ("" = done).
 func (s *Service) Play(ctx context.Context, uri string) string {
-	id, ok := s.device()
+	id, ok := s.deviceOrTaken()
 	if !ok {
 		return Message(ErrNoDevice)
+	}
+	if s.Status().State == DiambilAlih && !s.takeoverAllowed() {
+		return "Tunggu sebentar sebelum mengambil alih lagi."
 	}
 	status, _, err := s.call(ctx, http.MethodPut, "/me/player/play", url.Values{"device_id": {id}}, strings.NewReader(fmt.Sprintf(`{"uris":[%q]}`, uri)))
 	return s.reply(status, err)

@@ -18,6 +18,12 @@ import (
 const (
 	muTxtPlaceholder = "Ketik judul atau artis, lalu Enter"
 	muTxtSearching   = "Mencari…"
+	muTxtTaken1      = music.TakenOverCard1
+	muTxtTaken2      = music.TakenOverCard2
+	muTxtReclaim     = "Ambil alih kembali"
+	muTxtSilent      = "Senyap"
+	muTxtSilentHint  = "Cek perangkat keluaran dan mixer volume Windows."
+	muTxtReconnect   = "Sambungkan ulang"
 	muTxtBusy        = "…"
 	muTxtQueue       = "Antrean"
 	muTxtQueueEmpty  = "Antrean kosong"
@@ -73,7 +79,9 @@ func DrawMusicBar(img *image.RGBA, card *MusicCard, s float64, now time.Time) {
 		fillRect(img, x0, y0, x1, y1, muTrack)
 		fillRect(img, x0, y0, x0+int(float64(x1-x0)*min(max(frac, 0), 1)), y1, muAccnt)
 	}
-	bar(l.Bar, card.Snap.Fraction(now))
+	if !card.Snap.Taken && !card.Snap.Silent {
+		bar(l.Bar, card.Snap.Fraction(now))
+	}
 	vol := float64(card.Snap.Volume) / 100
 	if card.Snap.Volume < 0 {
 		vol = 1
@@ -179,31 +187,51 @@ func DrawMusic(c *Canvas, card *MusicCard, cover *ImageCard, face font.Face, mea
 		c.Fill(sq, muTrack)
 		iconNote(c, cx, cy, cw, chh, s, muAccnt)
 	}
-	if snap.HasTrack {
+	switch {
+	case snap.Taken: // another device plays: say so with a picture and words, and offer the way back
+		x, y, w, h = at(Rect{X: l.Title.X, Y: l.Title.Y + 2, W: 18, H: 18})
+		iconOtherDevice(c, x, y, w, h, s, muAccnt)
+		put(clip(muTxtTaken1, measure, l.Title.W-24), l.Title.X+24, l.Title.Y, muInk)
+		put(clip(muTxtTaken2, measure, l.Title.W), l.Artist.X, l.Artist.Y, muMuted)
+		button(c, face, measure, s, l.NoticeBtn, muTxtReclaim)
+	case snap.Silent:
+		x, y, w, h = at(Rect{X: l.Title.X, Y: l.Title.Y + 2, W: 18, H: 18})
+		iconSilent(c, x, y, w, h, s, muAccnt)
+		put(muTxtSilent, l.Title.X+24, l.Title.Y, muInk)
+		put(muTxtSilent, l.Title.X+24.7, l.Title.Y, muInk)
+		put(clip(muTxtSilentHint, measure, l.Title.W), l.Artist.X, l.Artist.Y, muMuted)
+		if snap.GaveUp {
+			button(c, face, measure, s, l.NoticeBtn, muTxtReconnect)
+		}
+	case snap.HasTrack:
 		title := clip(snap.Title, measure, l.Title.W-1)
 		put(title, l.Title.X, l.Title.Y, muInk)
 		put(title, l.Title.X+0.7, l.Title.Y, muInk) // the font has no bold: the line is drawn twice, a little apart
 		put(clip(snap.Artist, measure, l.Artist.W), l.Artist.X, l.Artist.Y, muMuted)
 		put(muClock(snap.Position(now)), l.TimeL.X, l.TimeL.Y, muMuted)
 		put(muClock(snap.Dur), l.TimeR.X+l.TimeR.W-measure(muClock(snap.Dur)), l.TimeR.Y, muMuted)
-	} else {
+	default:
 		put(clip(muTxtNothing, measure, l.Title.W), l.Title.X, l.Title.Y, muMuted)
 	}
 	DrawMusicBar(c.Img, card, s, now)
 
-	// the buttons and the volume
+	// the buttons and the volume; faint while another device plays (they do nothing then, and the notice says why)
+	ink := muInk
+	if snap.Taken {
+		ink = muMuted
+	}
 	for _, b := range []struct {
 		r    Rect
 		draw func(*Canvas, float32, float32, float32, float32, float64, color.RGBA)
 	}{{l.Prev, iconPrev}, {l.Next, iconNext}} {
 		x, y, w, h = at(b.r)
-		b.draw(c, x, y, w, h, s, muInk)
+		b.draw(c, x, y, w, h, s, ink)
 	}
 	x, y, w, h = at(l.Toggle)
 	if snap.HasTrack && !snap.Paused {
-		iconPause(c, x, y, w, h, s, muInk)
+		iconPause(c, x, y, w, h, s, ink)
 	} else {
-		iconPlay(c, x, y, w, h, s, muInk)
+		iconPlay(c, x, y, w, h, s, ink)
 	}
 	if snap.Modes { // repeat and shuffle show the real state of the player: a shape each, and two words
 		x, y, w, h = at(l.Shuffle)
@@ -373,6 +401,48 @@ func iconRepeat(c *Canvas, x, y, w, h float32, s float64, mode string) {
 		cut.LineTo(x+w*0.82, y+h*0.16)
 		c.Stroke(&cut, float32(1.6*s), col)
 	}
+}
+
+// iconOtherDevice is a screen with a small arrow leaving it: the music plays somewhere else.
+func iconOtherDevice(c *Canvas, x, y, w, h float32, s float64, col color.RGBA) {
+	var p Path
+	p.MoveTo(x+w*0.1, y+h*0.2)
+	p.LineTo(x+w*0.9, y+h*0.2)
+	p.LineTo(x+w*0.9, y+h*0.66)
+	p.LineTo(x+w*0.1, y+h*0.66)
+	p.Close()
+	p.MoveTo(x+w*0.35, y+h*0.84)
+	p.LineTo(x+w*0.65, y+h*0.84)
+	c.Stroke(&p, float32(1.5*s), col)
+	var a Path
+	a.MoveTo(x+w*0.3, y+h*0.43)
+	a.LineTo(x+w*0.7, y+h*0.43)
+	c.Stroke(&a, float32(1.5*s), col)
+	var t Path
+	t.MoveTo(x+w*0.6, y+h*0.32)
+	t.LineTo(x+w*0.76, y+h*0.43)
+	t.LineTo(x+w*0.6, y+h*0.54)
+	t.Close()
+	c.Fill(&t, col)
+}
+
+// iconSilent is the speaker with a slash: the song runs and nothing comes out.
+func iconSilent(c *Canvas, x, y, w, h float32, s float64, col color.RGBA) {
+	var p Path
+	p.MoveTo(x+w*0.05, y+h*0.38)
+	p.LineTo(x+w*0.3, y+h*0.38)
+	p.LineTo(x+w*0.55, y+h*0.14)
+	p.LineTo(x+w*0.55, y+h*0.86)
+	p.LineTo(x+w*0.3, y+h*0.62)
+	p.LineTo(x+w*0.05, y+h*0.62)
+	p.Close()
+	c.Fill(&p, col)
+	var cut Path
+	cut.MoveTo(x+w*0.68, y+h*0.3)
+	cut.LineTo(x+w*0.95, y+h*0.7)
+	cut.MoveTo(x+w*0.95, y+h*0.3)
+	cut.LineTo(x+w*0.68, y+h*0.7)
+	c.Stroke(&cut, float32(1.6*s), col)
 }
 
 func iconVolume(c *Canvas, x, y, w, h float32, s float64, col color.RGBA) {

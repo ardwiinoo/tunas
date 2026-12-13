@@ -19,7 +19,7 @@ import (
 // beatPage plays a tone and reports, once a second, the clock of the page, the clock of the audio
 // and whether the page counts as hidden. It stands in for the player page, which needs an account.
 const beatPage = `<!doctype html><title>Tunas test</title><script>
-const ctx = new AudioContext(); const o = ctx.createOscillator(); const g = ctx.createGain(); g.gain.value = 0.001;
+const ctx = new AudioContext(); const o = ctx.createOscillator(); const g = ctx.createGain(); g.gain.value = 0.3;
 o.connect(g); g.connect(ctx.destination); o.start(); ctx.resume();
 let n = 0, ticks = 0, fast = 0;
 setInterval(() => { fast++; }, 100);
@@ -36,12 +36,16 @@ type beat struct {
 }
 
 func startBeatServer(t *testing.T) (url string, beats func() []beat) {
+	return startPageServer(t, beatPage)
+}
+
+func startPageServer(t *testing.T, page string) (url string, beats func() []beat) {
 	var mu sync.Mutex
 	var got []beat
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		_, _ = w.Write([]byte(beatPage))
+		_, _ = w.Write([]byte(page))
 	})
 	mux.HandleFunc("/beat", func(w http.ResponseWriter, r *http.Request) {
 		var b beat
@@ -227,5 +231,135 @@ func TestRealHostWindows(t *testing.T) {
 	for _, d := range []time.Duration{100, 300, 1000, 3000} {
 		time.Sleep(d * time.Millisecond)
 		list(fmt.Sprintf("second window +%dms", d))
+	}
+}
+
+// TestRealAudioMatrix is the matrix of Fase 22g: a page that plays an audible tone (gain 0.3) in the
+// player window, with each change of 22f on or off. For every row it reads the audio sessions of the
+// processes of the window through WASAPI: the peak, the volume and the mute of the session, and the
+// state of the page's AudioContext. A silent row has peak 0 (TUNAS_REAL_MUSIC=1).
+func TestRealAudioMatrix(t *testing.T) {
+	if os.Getenv("TUNAS_REAL_MUSIC") == "" {
+		t.Skip("set TUNAS_REAL_MUSIC=1 to open a real Edge window")
+	}
+	rows := []struct {
+		name  string
+		off   map[string]bool
+		extra []string
+	}{
+		{"22e: no memory flags, no job", map[string]bool{"memflags": true, "job": true}, nil},
+		{"22f as shipped (all on)", nil, nil},
+		{"memory flags off only", map[string]bool{"memflags": true}, nil},
+		{"job off only", map[string]bool{"job": true}, nil},
+		{"guard off only", map[string]bool{"guard": true}, nil},
+		{"only --disable-extensions", map[string]bool{"memflags": true}, []string{"--disable-extensions"}},
+		{"only --disable-sync", map[string]bool{"memflags": true}, []string{"--disable-sync"}},
+		{"only --renderer-process-limit=1", map[string]bool{"memflags": true}, []string{"--renderer-process-limit=1"}},
+	}
+	audio := systemAudio()
+	for _, r := range rows {
+		url, beats := startBeatServer(t)
+		h := &edgeHost{off: r.off, extra: r.extra}
+		if err := h.Start(url, false); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(9 * time.Second)
+		ws := systemWindows()
+		var peak float32
+		var minVol float32 = 2
+		muted, n := false, 0
+		for i := 0; i < 8; i++ {
+			fam := ws.Family(uint32(h.cmd.Process.Pid))
+			ss, err := audio.Read(fam)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n = len(ss)
+			for _, s := range ss {
+				peak = max(peak, s.Peak)
+				minVol = min(minVol, s.Volume)
+				muted = muted || s.Muted
+			}
+			time.Sleep(400 * time.Millisecond)
+		}
+		state := "?"
+		if b := beats(); len(b) > 0 {
+			state = b[len(b)-1].State
+		}
+		t.Logf("%-36s sessions=%d peak=%.3f volume=%.2f muted=%v audioContext=%s", r.name, n, peak, minVol, muted, state)
+		h.Stop()
+		time.Sleep(2 * time.Second)
+	}
+}
+
+// drmPage plays public Widevine test content (Shaka Player demo assets) with EME, as the Spotify page does:
+// encrypted media, a Widevine license, audio out. It reports the state of the video element and any error.
+const drmPage = `<!doctype html><title>Tunas drm test</title><video id="v" autoplay></video>
+<script src="https://ajax.googleapis.com/ajax/libs/shaka-player/4.7.11/shaka-player.compiled.js"></script>
+<script>
+let err = "", st = "init"; window.onerror = (m) => { err += " onerror:" + m; };
+function rep() { const v = document.getElementById("v"); fetch("/beat", {method: "POST", body: JSON.stringify({n: 1, state: st + "|" + (v ? (v.paused ? "paused" : "playing") + "|t=" + v.currentTime.toFixed(1) + "|muted=" + v.muted + "|vol=" + v.volume : "") + "|" + err})}); }
+setInterval(rep, 1000);
+(async () => {
+  try {
+    const cfg = [{initDataTypes: ["cenc"], audioCapabilities: [{contentType: 'audio/mp4; codecs="mp4a.40.2"', robustness: "SW_SECURE_CRYPTO"}]}];
+    const acc = await navigator.requestMediaKeySystemAccess("com.widevine.alpha", cfg);
+    await acc.createMediaKeys(); st = "eme-ok";
+  } catch (e) { st = "eme-FAIL:" + (e.message || e); }
+  try {
+    const eme = st; st = "script:" + (typeof shaka); shaka.polyfill.installAll(); st = eme + "+poly";
+    const p = new shaka.Player(document.getElementById("v")); st = eme + "+attached";
+    p.configure({drm: {servers: {"com.widevine.alpha": "https://cwip-shaka-proxy.appspot.com/no_auth"}}});
+    p.addEventListener("error", e => { err = "shaka " + e.detail.code; });
+    await p.load("https://storage.googleapis.com/shaka-demo-assets/angel-one-widevine/dash.mpd");
+    st = "loaded"; document.getElementById("v").volume = 1; await document.getElementById("v").play(); st = eme + "+play-called";
+  } catch (e) { err = "ex " + (e.code || e.message || e); }
+})();
+</script>`
+
+// TestRealDRMMatrix is the same matrix with encrypted (Widevine) audio. It needs the network.
+func TestRealDRMMatrix(t *testing.T) {
+	if os.Getenv("TUNAS_REAL_MUSIC") == "" {
+		t.Skip("set TUNAS_REAL_MUSIC=1 to open a real Edge window")
+	}
+	rows := []struct {
+		name  string
+		off   map[string]bool
+		extra []string
+	}{
+		{"22e: no memory flags, no job", map[string]bool{"memflags": true, "job": true}, nil},
+		{"22f as shipped (all on)", nil, nil},
+		{"memory flags off only", map[string]bool{"memflags": true}, nil},
+		{"job off only", map[string]bool{"job": true}, nil},
+		{"only --disable-extensions", map[string]bool{"memflags": true}, []string{"--disable-extensions"}},
+		{"only --disable-sync", map[string]bool{"memflags": true}, []string{"--disable-sync"}},
+		{"only --renderer-process-limit=1", map[string]bool{"memflags": true}, []string{"--renderer-process-limit=1"}},
+	}
+	audio := systemAudio()
+	for _, r := range rows {
+		url, beats := startPageServer(t, drmPage)
+		h := &edgeHost{off: r.off, extra: r.extra}
+		if err := h.Start(url, false); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(14 * time.Second)
+		ws := systemWindows()
+		var peak float32
+		n := 0
+		for i := 0; i < 8; i++ {
+			ss, _ := audio.Read(ws.Family(uint32(h.cmd.Process.Pid)))
+			n = len(ss)
+			for _, s := range ss {
+				peak = max(peak, s.Peak)
+			}
+			time.Sleep(400 * time.Millisecond)
+		}
+		state := "?"
+		if b := beats(); len(b) > 0 {
+			state = b[len(b)-1].State
+		}
+		t.Logf("%-36s sessions=%d peak=%.3f page=%s", r.name, n, peak, state)
+		h.Stop()
+		time.Sleep(2 * time.Second)
 	}
 }
