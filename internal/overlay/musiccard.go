@@ -137,7 +137,10 @@ type MusicCard struct {
 	// of the window, the drawing and the clicks use the same ones.
 	OX, OY float64
 
-	dragVol bool
+	dragVol  bool
+	pressed  MuReq // the button held down, until the mouse button goes up
+	busyKind MuReqKind
+	busyURI  string
 }
 
 // PointerAt turns a pointer position in device px of the window into the logical px of the card.
@@ -362,54 +365,118 @@ func (l MuLayout) VolumeAt(x float64) int {
 	return int(min(max((x-l.VolBar.X)/l.VolBar.W, 0), 1)*100 + 0.5)
 }
 
-// Click is a click at (x, y) in logical px (the glue divides device px by the scale).
-func (c *MusicCard) Click(x, y float64) MuReq {
+// muHit is what a point on the card means: the request, and what the click does to the focus.
+type muHit struct {
+	Req      MuReq
+	Focus    MuFocus
+	Sel      int
+	SetFocus bool
+	Drag     bool // the volume bar: it acts on the press and follows the pointer
+}
+
+// hit says what the point (x, y) of the card means. It changes nothing.
+func (c *MusicCard) hit(x, y float64) muHit {
 	l := c.Layout()
 	conn := c.Snap.Conn
 	switch {
 	case l.CloseBtn.Contains(x, y):
-		return MuReq{Kind: MuClose}
+		return muHit{Req: MuReq{Kind: MuClose}}
 	case l.ConnectBtn.Contains(x, y):
 		if conn.Kind == music.ConnOn || conn.Kind == music.ConnConnecting {
-			return MuReq{Kind: MuDisconnect}
+			return muHit{Req: MuReq{Kind: MuDisconnect}}
 		}
-		return MuReq{Kind: MuConnect}
+		return muHit{Req: MuReq{Kind: MuConnect}}
 	case l.SearchBox.Contains(x, y):
-		c.Focus = MuFocusSearch
+		return muHit{Focus: MuFocusSearch, SetFocus: true}
 	case l.SearchBtn.Contains(x, y):
-		c.Focus = MuFocusSearch
+		h := muHit{Focus: MuFocusSearch, SetFocus: true}
 		if t := strings.TrimSpace(c.Draft); t != "" {
-			c.State, c.Msg = MuSearching, ""
-			return MuReq{Kind: MuSearch, Text: t}
+			h.Req = MuReq{Kind: MuSearch, Text: t}
 		}
+		return h
 	case l.Prev.Contains(x, y):
-		return MuReq{Kind: MuPrev}
+		return muHit{Req: MuReq{Kind: MuPrev}}
 	case l.Toggle.Contains(x, y):
-		return MuReq{Kind: MuToggle}
+		return muHit{Req: MuReq{Kind: MuToggle}}
 	case l.Next.Contains(x, y):
-		return MuReq{Kind: MuNext}
+		return muHit{Req: MuReq{Kind: MuNext}}
 	case l.VolBar.Contains(x, y) || (Rect{X: l.VolBar.X - 4, Y: l.VolBar.Y - 8, W: l.VolBar.W + 8, H: l.VolBar.H + 16}).Contains(x, y):
-		c.dragVol = true
-		return MuReq{Kind: MuVolume, Pct: l.VolumeAt(x)}
+		return muHit{Req: MuReq{Kind: MuVolume, Pct: l.VolumeAt(x)}, Drag: true}
 	}
 	for i, row := range c.Results {
 		if i >= muResults {
 			break
 		}
 		if l.AddBtns[i].Contains(x, y) {
-			c.Focus, c.Sel = MuFocusList, i
-			return MuReq{Kind: MuAdd, Row: row}
+			return muHit{Req: MuReq{Kind: MuAdd, Row: row}, Focus: MuFocusList, Sel: i, SetFocus: true}
 		}
 		if l.Rows[i].Contains(x, y) {
-			c.Focus, c.Sel = MuFocusList, i
-			return MuReq{Kind: MuPlay, Row: row}
+			return muHit{Req: MuReq{Kind: MuPlay, Row: row}, Focus: MuFocusList, Sel: i, SetFocus: true}
 		}
 	}
 	if c.State == MuLogin && l.ConnText.Contains(x, y) {
-		return MuReq{Kind: MuConnect}
+		return muHit{Req: MuReq{Kind: MuConnect}}
 	}
+	return muHit{}
+}
+
+// sameAction tells whether two requests are the same button of the same row.
+func sameAction(a, b MuReq) bool {
+	return a.Kind == b.Kind && a.Row.URI == b.Row.URI && a.Text == b.Text
+}
+
+// Click is the press of the button at (x, y) in logical px (the glue divides device px by the scale).
+// Only the volume bar acts on the press; every other button acts when the button is released over the
+// same place (ClickUp), so one click is one action (Fase 22f).
+func (c *MusicCard) Click(x, y float64) MuReq {
+	h := c.hit(x, y)
+	if h.SetFocus {
+		c.Focus = h.Focus
+		if h.Focus == MuFocusList {
+			c.Sel = h.Sel
+		}
+	}
+	if h.Drag {
+		c.dragVol = true
+		c.pressed = MuReq{}
+		return h.Req
+	}
+	c.pressed = h.Req
 	return MuReq{}
 }
+
+// Pressed says that the button of this request is held down (it is drawn as pressed).
+func (c *MusicCard) Pressed() MuReq { return c.pressed }
+
+// ClickUp is the release of the mouse button. It returns the request only when the pointer is still on
+// the button that was pressed.
+func (c *MusicCard) ClickUp(x, y float64) MuReq {
+	p := c.pressed
+	c.pressed = MuReq{}
+	if p.Kind == MuNone {
+		return MuReq{}
+	}
+	h := c.hit(x, y)
+	if !sameAction(p, h.Req) {
+		return MuReq{}
+	}
+	if h.Req.Kind == MuSearch {
+		c.State, c.Msg = MuSearching, ""
+	}
+	return h.Req
+}
+
+// Busy says that the request of this row is out and its answer has not come: the button shows it and a
+// second click on it does nothing.
+func (c *MusicCard) Busy(k MuReqKind, uri string) bool {
+	return c.busyKind == k && c.busyURI == uri && k != MuNone
+}
+
+// SetBusy marks the request of a row as out; ClearBusy when its answer came.
+func (c *MusicCard) SetBusy(k MuReqKind, uri string) { c.busyKind, c.busyURI = k, uri }
+
+// ClearBusy ends the busy state.
+func (c *MusicCard) ClearBusy() { c.busyKind, c.busyURI = MuNone, "" }
 
 // Drag follows the pointer while the volume bar is held.
 func (c *MusicCard) Drag(x float64) MuReq {
@@ -440,4 +507,29 @@ func MusicCardStrings() []string {
 		out = append(out, music.ConnLine(st).Text)
 	}
 	return out
+}
+
+// muGate is the key of one action: the same action twice within muSameAction is one action. It guards
+// against a double event (key repeat, a double press) as well as a hand that is quick (Fase 22f).
+const muSameAction = 400 * time.Millisecond
+
+// ActionGate lets an action through once per muSameAction.
+type ActionGate struct {
+	last MuReq
+	at   time.Time
+}
+
+// Allow says whether the request may run now. The volume and the close button always may.
+func (g *ActionGate) Allow(r MuReq, now time.Time) bool {
+	if r.Kind == MuNone {
+		return false
+	}
+	if r.Kind == MuVolume || r.Kind == MuClose {
+		return true
+	}
+	if sameAction(g.last, r) && now.Sub(g.at) < muSameAction && !now.Before(g.at) {
+		return false
+	}
+	g.last, g.at = r, now
+	return true
 }

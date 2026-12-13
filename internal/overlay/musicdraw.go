@@ -18,6 +18,7 @@ import (
 const (
 	muTxtPlaceholder = "Ketik judul atau artis, lalu Enter"
 	muTxtSearching   = "Mencari…"
+	muTxtBusy        = "…"
 	muTxtQueue       = "Antrean"
 	muTxtQueueEmpty  = "Antrean kosong"
 	muTxtLogin       = "Masuk ke Spotify"
@@ -30,7 +31,7 @@ const (
 )
 
 // muTexts are the fixed texts, for the test of the glyphs.
-var muTexts = []string{muTxtPlaceholder, muTxtSearching, muTxtQueue, muTxtQueueEmpty, muTxtLogin, muTxtConnect, muTxtDisconnect,
+var muTexts = []string{muTxtBusy, muTxtPlaceholder, muTxtSearching, muTxtQueue, muTxtQueueEmpty, muTxtLogin, muTxtConnect, muTxtDisconnect,
 	muTxtNothing, muTxtVolume, muTxtAdd}
 
 // MusicNeed is the size of the window the card needs, in logical px.
@@ -162,7 +163,11 @@ func DrawMusic(c *Canvas, card *MusicCard, cover *ImageCard, face font.Face, mea
 		put(clip(row.Title, measure, titleW), r.X+4, r.Y, muInk)
 		put(clip(row.Artist, measure, r.W-titleW-14), r.X+4+titleW+8, r.Y, muMuted)
 		x, y, w, h = at(l.AddBtns[i])
-		iconPlus(c, x, y, w, h, s, muAccnt)
+		if card.Busy(MuAdd, row.URI) {
+			put(muTxtBusy, l.AddBtns[i].X+4, l.AddBtns[i].Y, muMuted) // the request is out: a second click does nothing
+		} else {
+			iconPlus(c, x, y, w, h, s, muAccnt)
+		}
 	}
 
 	// the song: cover, title once, artist once, the bar, its times

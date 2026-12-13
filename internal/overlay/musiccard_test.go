@@ -290,7 +290,13 @@ func TestClicksOnEveryButtonOnEveryScale(t *testing.T) {
 		click := func(r Rect) MuReq {
 			x, y := centre(r)
 			dx, dy := (x+muMargin)*s, (y+muMargin)*s // the device pixel the owner pressed
-			return c.Click(c.PointerAt(dx, dy, s))
+			px, py := c.PointerAt(dx, dy, s)
+			if r := c.Click(px, py); r.Kind == MuVolume {
+				return r // the volume bar acts on the press and follows the pointer
+			} else if r.Kind != MuNone {
+				t.Errorf("scale %v: a button acted on the press: %+v", s, r)
+			}
+			return c.ClickUp(px, py)
 		}
 		for name, tc := range map[string]struct {
 			r    Rect
@@ -356,7 +362,8 @@ func TestConnectButtonMeansWhatTheStateSays(t *testing.T) {
 		c := NewMusicCard()
 		c.Update(MusicSnap{Conn: music.Conn{Kind: kind, Login: kind == music.ConnLogin}})
 		x, y := centre(c.Layout().ConnectBtn)
-		if got := c.Click(x, y); got.Kind != want {
+		c.Click(x, y)
+		if got := c.ClickUp(x, y); got.Kind != want {
 			t.Errorf("kind %d: %+v, want %d", kind, got, want)
 		}
 	}
@@ -483,3 +490,80 @@ func TestCardDrawsInEveryState(t *testing.T) {
 }
 
 var _ = context.Background
+
+// Defect 3 (PRD 22f): one click on "tambah ke antrean" must be one action. The agent log of the owner
+// showed one POST per click, so the card itself is held to the same rule: a button acts when the mouse
+// goes up over it, once, and a second request of the same row within 400 ms is ignored.
+func TestOneClickOneAction(t *testing.T) {
+	c := NewMusicCard()
+	c.Update(MusicSnap{Conn: music.ConnLine(music.Status{State: music.Siap}), Volume: 50})
+	c.SetResults(rows(5), "")
+	x, y := centre(c.Layout().AddBtns[2])
+	if r := c.Click(x, y); r.Kind != MuNone {
+		t.Fatalf("the press acted: %+v", r)
+	}
+	if c.Pressed().Kind != MuAdd {
+		t.Fatal("the pressed button is not remembered")
+	}
+	if r := c.ClickUp(x, y); r.Kind != MuAdd || r.Row.URI != rows(5)[2].URI {
+		t.Fatalf("release: %+v", r)
+	}
+	if r := c.ClickUp(x, y); r.Kind != MuNone {
+		t.Fatalf("a second release acted: %+v", r)
+	}
+	// pressed on one button, released on another: nothing happens
+	c.Click(x, y)
+	x2, y2 := centre(c.Layout().AddBtns[3])
+	if r := c.ClickUp(x2, y2); r.Kind != MuNone {
+		t.Fatalf("moved away before the release: %+v", r)
+	}
+	// pressed, released outside the card: nothing
+	c.Click(x, y)
+	if r := c.ClickUp(-50, -50); r.Kind != MuNone {
+		t.Fatalf("released outside: %+v", r)
+	}
+}
+
+func TestActionGateIgnoresTheSameActionWithin400ms(t *testing.T) {
+	var g ActionGate
+	t0 := time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)
+	add := MuReq{Kind: MuAdd, Row: MusicRow{URI: "spotify:track:1"}}
+	other := MuReq{Kind: MuAdd, Row: MusicRow{URI: "spotify:track:2"}}
+	if !g.Allow(add, t0) {
+		t.Fatal("the first action must run")
+	}
+	for _, d := range []time.Duration{time.Millisecond, 50 * time.Millisecond, 399 * time.Millisecond} {
+		if g.Allow(add, t0.Add(d)) {
+			t.Fatalf("the same action after %v ran again", d)
+		}
+	}
+	if !g.Allow(other, t0.Add(100*time.Millisecond)) {
+		t.Fatal("another row is another action")
+	}
+	if !g.Allow(add, t0.Add(900*time.Millisecond)) {
+		t.Fatal("after 400 ms the owner may add the same song again")
+	}
+	if g.Allow(MuReq{}, t0) {
+		t.Fatal("an empty request ran")
+	}
+	// the volume follows the pointer: every step runs
+	v := MuReq{Kind: MuVolume, Pct: 40}
+	if !g.Allow(v, t0) || !g.Allow(v, t0.Add(time.Millisecond)) {
+		t.Fatal("the volume must not be gated")
+	}
+}
+
+func TestBusyRowIgnoresASecondRequestUntilTheAnswer(t *testing.T) {
+	c := NewMusicCard()
+	if c.Busy(MuAdd, "u1") {
+		t.Fatal("busy at the start")
+	}
+	c.SetBusy(MuAdd, "u1")
+	if !c.Busy(MuAdd, "u1") || c.Busy(MuAdd, "u2") || c.Busy(MuPlay, "u1") {
+		t.Fatal("busy must be exactly that request")
+	}
+	c.ClearBusy()
+	if c.Busy(MuAdd, "u1") {
+		t.Fatal("busy after the answer")
+	}
+}

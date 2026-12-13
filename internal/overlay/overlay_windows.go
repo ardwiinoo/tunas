@@ -255,6 +255,7 @@ type Overlay struct {
 	mcSig        string // what was drawn last (a change draws it again)
 	mcTickAt     time.Time
 	mcQueueAt    time.Time
+	mcGate       ActionGate  // one click, one action
 	nowCh        chan nowMsg // now-playing cards waiting for the UI thread (Fase 22d)
 	nowPendSince time.Time
 	nowPend      *nowMsg // a forced card (/np) waiting for the bubble in front of it to end
@@ -523,7 +524,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		}
 		return 0
 	case wmChar:
-		o.onChar(uint16(wp), now)
+		o.onChar(uint16(wp), lp&(1<<30) != 0, now) // bit 30: the key was already down (auto-repeat)
 		return 0
 	case wmKeyDown:
 		if o.keyMove != nil { // the keyboard mode of moving the character
@@ -601,7 +602,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		return 0
 	case wmLButtonUp:
 		if o.mc != nil {
-			o.mc.Release()
+			o.musicClickUp(lp, now)
 			pReleaseCapture.Call() //nolint:errcheck
 			return 0
 		}
@@ -679,9 +680,9 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 	return r
 }
 
-func (o *Overlay) onChar(u uint16, now time.Time) {
+func (o *Overlay) onChar(u uint16, repeat bool, now time.Time) {
 	if o.mc != nil {
-		o.musicChar(u, now)
+		o.musicChar(u, repeat, now)
 		return
 	}
 	if o.cal != nil {
