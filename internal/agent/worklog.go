@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -117,10 +118,63 @@ func (a *Agent) sendWorklog(ctx context.Context, it WorklogItem) (WriteResult, e
 	return WriteResult{Synced: true, Count: saved.Count, Saved: saved.Entries}, nil
 }
 
-// FlushWorklog sends every queued entry, oldest first; it stops at the
-// first failure (the rest wait for the next try). It returns how many
-// were confirmed.
+// The four queues the laptop keeps for the server, with the endpoint each one is sent to. They are sent
+// separately: a queue that cannot be sent (a 404 from a server that does not know the endpoint yet, a 500)
+// must not hold back the others.
+const (
+	qWorklog  = "worklog"
+	qOvertime = "lembur"
+	qFocus    = "fokus"
+	qWater    = "siram"
+)
+
+var queueEndpoint = map[string]string{
+	qWorklog: "POST /v1/agent/worklog", qOvertime: "POST /v1/agent/overtime",
+	qFocus: "POST /v1/agent/focus", qWater: "POST /v1/agent/pet/water",
+}
+
+// QueueError says which queue failed and at which endpoint. It carries the status code or the transport error and
+// never the content of an entry.
+type QueueError struct {
+	Queue, Endpoint string
+	Err             error
+}
+
+func (e *QueueError) Error() string {
+	var se *StatusError
+	if errors.As(e.Err, &se) {
+		return fmt.Sprintf("%s (%s): status %d", e.Queue, e.Endpoint, se.Code)
+	}
+	return fmt.Sprintf("%s (%s): %v", e.Queue, e.Endpoint, e.Err)
+}
+
+func (e *QueueError) Unwrap() error { return e.Err }
+
+// FlushWorklog sends the queued entries of every queue: worklog, overtime, focus reports and waterings, each
+// in order and each on its own. Within one queue it stops at the first failure (the rest wait for the next
+// try), but a failing queue never stops another one. It returns how many were confirmed and the failures
+// (a *QueueError each, joined).
 func (a *Agent) FlushWorklog(ctx context.Context) (int, error) {
+	run := []struct {
+		name string
+		fn   func(context.Context) (int, error)
+	}{
+		{qWorklog, a.flushWorklogOnly}, {qOvertime, a.flushOvertime}, {qFocus, a.flushFocus}, {qWater, a.flushPet},
+	}
+	n := 0
+	var errs []error
+	for _, q := range run {
+		k, err := q.fn(ctx)
+		n += k
+		a.noteQueue(q.name, err)
+		if err != nil {
+			errs = append(errs, &QueueError{Queue: q.name, Endpoint: queueEndpoint[q.name], Err: err})
+		}
+	}
+	return n, errors.Join(errs...)
+}
+
+func (a *Agent) flushWorklogOnly(ctx context.Context) (int, error) {
 	items, err := a.Buf.PendingWorklog(ctx)
 	if err != nil {
 		return 0, err
@@ -132,18 +186,39 @@ func (a *Agent) FlushWorklog(ctx context.Context) (int, error) {
 		}
 		n++
 	}
-	m, err := a.flushOvertime(ctx)
-	n += m
-	if err != nil {
-		return n, err
+	return n, nil
+}
+
+// noteQueue remembers a 404: the server does not know that endpoint (an older server). The entries stay queued
+// (nothing is thrown away) and /status says so until a send works.
+func (a *Agent) noteQueue(name string, err error) {
+	a.qmu.Lock()
+	defer a.qmu.Unlock()
+	var se *StatusError
+	if errors.As(err, &se) && se.Code == http.StatusNotFound {
+		if a.qNoEndpoint == nil {
+			a.qNoEndpoint = map[string]bool{}
+		}
+		a.qNoEndpoint[name] = true
+		return
 	}
-	k, err := a.flushFocus(ctx)
-	n += k
-	if err != nil {
-		return n, err
+	delete(a.qNoEndpoint, name)
+}
+
+// QueueNotes is the extra line of /status for queues the server cannot take (empty when all is well).
+func (a *Agent) QueueNotes(ctx context.Context) string {
+	a.qmu.Lock()
+	var names []string
+	for _, n := range []string{qWorklog, qOvertime, qFocus, qWater} {
+		if a.qNoEndpoint[n] {
+			names = append(names, n)
+		}
 	}
-	w, err := a.flushPet(ctx)
-	return n + w, err
+	a.qmu.Unlock()
+	if len(names) == 0 {
+		return ""
+	}
+	return "Server belum mendukung antrean: " + strings.Join(names, ", ") + " (404). Data tetap tersimpan di laptop."
 }
 
 // QueuedWorklog is the number of entries waiting to be sent (tray menu).
@@ -191,7 +266,7 @@ func (a *Agent) worklogLoop(ctx context.Context) {
 			}
 			failures++
 			wait = backoff(30*time.Second, failures)
-			a.Log.Info("worklog resend failed, retrying later", "sent", n, "retry_in", wait.String(), "err", err)
+			a.Log.Info("queue resend failed, retrying later", "sent", n, "retry_in", wait.String(), "failed", strings.ReplaceAll(err.Error(), "\n", "; "))
 			continue
 		}
 		if n > 0 {
