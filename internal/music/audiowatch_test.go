@@ -1,6 +1,7 @@
 package music
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -96,7 +97,7 @@ func TestAudioWatchRepairsAMutedSessionOnlyForTheJobAndOnlyOnce(t *testing.T) {
 	if f.repaired[99] {
 		t.Fatal("another program was repaired")
 	}
-	if len(r.logs) != 1 || r.logs[0] != "audio session repaired" {
+	if len(r.logs) != 2 || !strings.HasPrefix(r.logs[0], "audio silent: processes=2 sessions=1 peak=0.000") || r.logs[1] != "audio session repaired" {
 		t.Fatalf("logs %v", r.logs)
 	}
 	for _, pids := range f.readPids {

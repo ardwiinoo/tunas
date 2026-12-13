@@ -1,6 +1,7 @@
 package music
 
 import (
+	"fmt"
 	"sync"
 	"time"
 )
@@ -85,14 +86,26 @@ func (w *AudioWatch) Tick(now time.Time, playing bool, act AudioActions) {
 		return // cannot read: no verdict
 	}
 	var peak float32
-	low := false
+	low, muted := false, false
+	minVol := float32(1)
 	for _, s := range ss {
 		peak = max(peak, s.Peak)
+		minVol = min(minVol, s.Volume)
+		muted = muted || s.Muted
 		if s.Muted || s.Volume < 1 {
 			low = true
 		}
 	}
+	w.mu.Lock()
+	was := w.state
+	w.mu.Unlock()
 	todo := w.decide(now, peak, low, pids, act)
+	w.mu.Lock()
+	entered := w.state == AudioSilent && was != AudioSilent
+	w.mu.Unlock()
+	if entered && act.Log != nil { // numbers only: this is the evidence of what the mixer showed
+		act.Log(fmt.Sprintf("audio silent: processes=%d sessions=%d peak=%.3f volume_min=%.2f muted=%v", len(pids), len(ss), peak, minVol, muted))
+	}
 	for _, f := range todo { // the actions run outside the lock: a bubble or the page may ask for the state again
 		f()
 	}
