@@ -38,7 +38,10 @@ type Config struct {
 
 // Service is the player. All of its methods may be called from any goroutine.
 type Service struct {
-	Notify func(text string) // a line for the owner (a bubble); never a title
+	retrying   bool                // an automatic reconnect is waiting (maybeRetry)
+	retrySleep func(time.Duration) // tests: no real waiting
+	online     func() bool         // tests: is the network up
+	Notify     func(text string)   // a line for the owner (a bubble); never a title
 	// OnTrack is called once per change of song, after the debounce of one second (Fase 22d). The
 	// song is in memory only; the receiver decides whether the card may show.
 	OnTrack func(NowPlaying)
@@ -134,7 +137,71 @@ func (s *Service) setState(st State, code string) {
 	s.mu.Unlock()
 	if changed {
 		s.log.Info("music state", "state", st.String(), "code", code) // events only
+		if st == Galat {
+			s.maybeRetry(code)
+		}
 	}
+}
+
+// ReconnectDelays are the waits before each automatic reconnect after a transient failure (the connect hung, the
+// network was down). After the last one Tunas stops and the card says so: no endless loop.
+var ReconnectDelays = []time.Duration{10 * time.Second, 30 * time.Second, 90 * time.Second, 3 * time.Minute, 5 * time.Minute}
+
+// maybeRetry reconnects by itself after a connect that hung or a network that was down: when the network is back,
+// with a backoff and a limit. It never runs for a failure that needs the owner (login, Premium, Widevine).
+func (s *Service) maybeRetry(code string) {
+	if code != ErrConnectHang && code != ErrNetwork {
+		return
+	}
+	s.mu.Lock()
+	if s.retrying {
+		s.mu.Unlock()
+		return
+	}
+	s.retrying = true
+	s.mu.Unlock()
+	sleep, online := s.retrySleep, s.online
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	if online == nil {
+		online = networkUp
+	}
+	go func() {
+		defer func() { s.mu.Lock(); s.retrying = false; s.mu.Unlock() }()
+		for i, d := range ReconnectDelays {
+			sleep(d)
+			for w := 0; !online() && w < 40; w++ { // wait for the network (up to about ten minutes), without using an attempt
+				sleep(15 * time.Second)
+			}
+			s.mu.Lock()
+			st, c := s.state, s.code
+			s.mu.Unlock()
+			if st != Galat || c != code {
+				return // it works now, or the owner did something else
+			}
+			s.log.Info("music reconnect", "attempt", i+1, "of", len(ReconnectDelays))
+			s.Connect(false)
+			sleep(25 * time.Second) // the connect check of the page takes 20 s
+			s.mu.Lock()
+			st = s.state
+			s.mu.Unlock()
+			if st != Galat {
+				return
+			}
+		}
+		s.log.Info("music reconnect gave up")
+	}()
+}
+
+// networkUp says whether the SDK host of Spotify can be reached at all.
+func networkUp() bool {
+	c, err := net.DialTimeout("tcp", "sdk.scdn.co:443", 3*time.Second)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
 }
 
 // Connect opens the player: it logs in first when there are no tokens (the browser opens),
@@ -177,8 +244,9 @@ func (s *Service) serve() error {
 		return err
 	}
 	s.key = randomString(24)
-	s.srv = &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = s.srv.Serve(ln) }()
+	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second}
+	s.srv = srv
+	go func() { _ = srv.Serve(ln) }() // not s.srv: Close sets it to nil
 	s.stopIdle = make(chan struct{})
 	go s.idleLoop(s.stopIdle)
 	go s.audioLoop(s.stopIdle)

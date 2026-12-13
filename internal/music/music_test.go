@@ -102,6 +102,7 @@ func newSvc(t *testing.T) (*Service, *bytes.Buffer, *fakeHost, *[]string) {
 	fh := &fakeHost{}
 	s.mk = func() host { return fh }
 	s.key = "K"
+	s.retrySleep = func(time.Duration) { select {} } // no automatic reconnect unless a test asks for it
 	var said []string
 	s.Notify = func(m string) { said = append(said, m) }
 	return s, &logs, fh, &said
