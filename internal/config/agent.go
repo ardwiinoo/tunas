@@ -36,6 +36,16 @@ type Agent struct {
 	Jokes                 AgentJokes          `yaml:"jokes"`
 	Privacy               AgentPrivacy        `yaml:"privacy"`
 	Spotify               AgentSpotify        `yaml:"spotify"`
+	Music                 AgentMusic          `yaml:"music"`
+}
+
+// AgentMusic is how the music shows itself (Fase 22d): the now-playing card that appears when a
+// song changes ("auto" or "off"), how long it stays (3..15 seconds, longer text scrolls inside
+// that time) and whether it shows the cover. "/np" works with the announcement off.
+type AgentMusic struct {
+	Announce  string `yaml:"announce"`
+	NPSeconds int    `yaml:"np_seconds"`
+	Artwork   bool   `yaml:"artwork"`
 }
 
 // AgentSpotify is the local Spotify setting (Fase 22). The Client ID is not a secret, but it
@@ -207,6 +217,7 @@ func DefaultAgent() *Agent {
 		Jokes:      AgentJokes{MaxPerDay: 8, ClickOneIn: 4},
 		Privacy:    DefaultPrivacy(),
 		Spotify:    AgentSpotify{IdleCloseMin: 15},
+		Music:      AgentMusic{Announce: "auto", NPSeconds: 6, Artwork: true},
 		Ambient: AgentAmbient{QuietStart: "22:00", QuietEnd: "06:00", BudgetLow: 3, BudgetMid: 8, BudgetHigh: 15,
 			DNDApps:             []string{"Zoom.exe", "Teams.exe", "ms-teams.exe", "Webex.exe", "CiscoCollabHost.exe", "obs64.exe", "obs32.exe", "POWERPNT.EXE:slideshow"},
 			ReminderHoldMinutes: 30},
@@ -249,6 +260,12 @@ func (c *Agent) Validate() error {
 	}
 	if m := c.Spotify.IdleCloseMin; m < 1 || m > 240 {
 		errs = append(errs, errors.New("spotify.idle_close_min must be 1..240"))
+	}
+	if a := c.Music.Announce; a != "auto" && a != "off" {
+		errs = append(errs, errors.New("music.announce must be auto or off"))
+	}
+	if n := c.Music.NPSeconds; n < 3 || n > 15 {
+		errs = append(errs, errors.New("music.np_seconds must be 3..15"))
 	}
 	if err := ValidateServerURL(c.ServerURL); err != nil {
 		errs = append(errs, err)

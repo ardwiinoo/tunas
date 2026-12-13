@@ -112,3 +112,20 @@ func TestSpotifyConfig(t *testing.T) {
 		t.Fatal("no spotify block must be fine:", err)
 	}
 }
+
+func TestMusicConfig(t *testing.T) {
+	base := "server_url: https://tunas.example.com\n"
+	c, err := ParseAgent([]byte(base))
+	if err != nil || c.Music.Announce != "auto" || c.Music.NPSeconds != 6 || !c.Music.Artwork {
+		t.Fatalf("defaults: %v %+v", err, c.Music)
+	}
+	c, err = ParseAgent([]byte(base + "music:\n  announce: off\n  np_seconds: 15\n  artwork: false\n"))
+	if err != nil || c.Music.Announce != "off" || c.Music.NPSeconds != 15 || c.Music.Artwork {
+		t.Fatalf("set: %v %+v", err, c.Music)
+	}
+	for _, bad := range []string{"announce: sometimes", "announce: ''", "np_seconds: 2", "np_seconds: 16", "np_seconds: 0", "artwork: maybe"} {
+		if _, err := ParseAgent([]byte(base + "music:\n  " + bad + "\n")); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
