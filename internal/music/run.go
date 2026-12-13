@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/ardwiinoo/tunas/internal/jokes"
 )
@@ -297,15 +298,54 @@ func (s *Service) QueueView(ctx context.Context) string {
 	return FormatQueue(cur, rows, "")
 }
 
+// queueFresh is how long a read of the queue is reused. The card asked for the queue twice within
+// 7 ms (the song changed and the add finished); the second read is the same answer.
+const queueFresh = 1500 * time.Millisecond
+
+type queueCache struct {
+	at    time.Time
+	rows  []Track
+	local bool
+	ok    bool
+}
+
+// QueueStats counts a queue without showing any of it: how many items, how many different URIs, and how
+// many are the song that plays now. These three numbers are what goes in the log (never a title).
+func QueueStats(cur *Track, rows []Track) (n, distinct, sameAsCurrent int) {
+	seen := map[string]bool{}
+	for _, r := range rows {
+		seen[r.URI] = true
+		if cur != nil && cur.URI != "" && r.URI == cur.URI {
+			sameAsCurrent++
+		}
+	}
+	return len(rows), len(seen), sameAsCurrent
+}
+
 // QueueRows is the queue for the card: the songs after the one playing (never the one playing), from
-// Spotify when it lets the app read it, else the local list of /add with local true.
+// Spotify when it lets the app read it, else the local list of /add with local true. The rows are what
+// Spotify answered, as they are: a repeated song is shown repeated. Reads that come together or within
+// queueFresh share one call; a song added through Queue makes the next read go out again.
 func (s *Service) QueueRows(ctx context.Context) (rows []Track, local bool, ok bool) {
 	if !s.connected() {
 		return nil, false, false
 	}
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	if c := s.qcache; !c.at.IsZero() && s.now().Sub(c.at) < queueFresh && s.now().Sub(c.at) >= 0 {
+		return append([]Track(nil), c.rows...), c.local, c.ok
+	}
+	rows, local, ok = s.readQueue(ctx)
+	s.qcache = queueCache{at: s.now(), rows: append([]Track(nil), rows...), local: local, ok: ok}
+	return rows, local, ok
+}
+
+func (s *Service) readQueue(ctx context.Context) (rows []Track, local bool, ok bool) {
 	status, b, err := s.call(ctx, http.MethodGet, "/me/player/queue", nil, nil)
 	if err == nil && status == http.StatusOK {
-		if _, r, parsed := ParseQueue(b); parsed {
+		if cur, r, parsed := ParseQueue(b); parsed {
+			n, distinct, same := QueueStats(cur, r)
+			s.log.Info("music queue read", "items", n, "distinct", distinct, "same_as_playing", same)
 			return r, false, true
 		}
 	}

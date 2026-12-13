@@ -62,7 +62,9 @@ type Service struct {
 	autoPlay  bool // play when the device is ready (the owner asked to continue)
 
 	cache    searchCache
-	results  []Track // the last search, for "/play 2"; memory only
+	results  []Track    // the last search, for "/play 2"; memory only
+	qmu      sync.Mutex // one read of the queue at a time; see QueueRows
+	qcache   queueCache
 	added    []Track // what "/add" put in the queue and has not played yet (memory only)
 	vol      int     // the last volume set from here (percent), -1 unknown
 	annc     Announcer
@@ -187,6 +189,7 @@ func (s *Service) Close() {
 	s.host, s.srv, s.stopIdle, s.showing = nil, nil, nil, false
 	s.deviceID = ""
 	s.results, s.added, s.hasNP, s.np = nil, nil, false, NowPlaying{} // nothing about songs is kept
+	s.qcache = queueCache{}
 	s.covers.Clear()
 	s.mu.Unlock()
 	if stop != nil {
@@ -692,6 +695,9 @@ func (s *Service) Queue(ctx context.Context, tr Track) string {
 		s.added = append(s.added, tr)
 	}
 	s.mu.Unlock()
+	s.qmu.Lock()
+	s.qcache = queueCache{} // the queue changed: the next read goes out
+	s.qmu.Unlock()
 	return ""
 }
 
