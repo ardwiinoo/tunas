@@ -167,21 +167,22 @@ func TestQueueViewUsesSpotifyOrTheLocalList(t *testing.T) {
 	s.auth.tok = tokens{Access: "TOK", Refresh: "R", Expires: time.Now().Add(time.Hour)}
 	s.state, s.deviceID = Siap, "dev1"
 	ctx := context.Background()
-	if out := s.Slash(ctx, "queue", ""); !strings.Contains(out, "Sekarang: Sekarang · P") || !strings.Contains(out, "1. Satu · Q") || strings.Contains(out, "tidak bisa dibaca") {
+	out := s.Slash(ctx, "queue", "")
+	if !strings.Contains(out, "Antrean Tunas kosong") || !strings.Contains(out, "Dari Spotify") || !strings.Contains(out, "- Satu · Q") || strings.Contains(out, "tidak bisa dibaca") {
 		t.Fatalf("api queue: %q", out)
 	}
+	post(s, "state", map[string]any{"paused": false, "has_track": true, "uri": "u", "position": float64(1000), "duration": float64(200000)})
 	s.Slash(ctx, "search", "kopi senja")
-	s.Slash(ctx, "add", "2") // goes to the local list too
+	s.Slash(ctx, "add", "2") // goes to the queue of Tunas
 	for _, st := range []int{403, 404, 500} {
 		status = st
+		s.qmu.Lock()
+		s.qcache = queueCache{}
+		s.qmu.Unlock()
 		out := s.Slash(ctx, "queue", "")
-		if !strings.HasPrefix(out, QueueNote) || !strings.Contains(out, "1. Dua · B") {
+		if !strings.HasPrefix(out, "Antrean Tunas:\n1. Dua · B") || !strings.HasSuffix(out, "hanya antrean Tunas yang tampil.") {
 			t.Fatalf("status %d: %q", st, out)
 		}
-	}
-	status = 429
-	if out := s.Slash(ctx, "queue", ""); !strings.Contains(out, "Kuota") {
-		t.Fatalf("429: %q", out)
 	}
 	s.mu.Lock()
 	s.holdTil = time.Time{}

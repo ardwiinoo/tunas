@@ -250,6 +250,7 @@ type Overlay struct {
 	muCh         chan muResult   // finished requests of the music card
 	mcCover      *ImageCard      // its cover picture
 	mcCoverURL   string          // the address that picture is for (never logged)
+	mcTitle      string          // the song the queue was read for (memory only)
 	mcQueue      []MusicRow      // the queue shown on it
 	mcNote       string
 	mcSig        string // what was drawn last (a change draws it again)
@@ -536,7 +537,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			return 0
 		}
 		if o.mc != nil {
-			o.musicKeyDown(wp, now)
+			o.musicKeyDown(wp, lp&(1<<30) != 0, now)
 			return 0
 		}
 		if o.cal != nil {
@@ -572,6 +573,9 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		if o.mc != nil {
 			if o.mc.Dragging() {
 				o.musicDrag(lp, now)
+			} else if x, y := o.musicPointer(lp); o.mc.Hover(x, y) { // the × of the row under the pointer shows
+				o.mcSig = ""
+				o.render(now)
 			}
 			return 0
 		}

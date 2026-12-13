@@ -22,10 +22,10 @@ func TestQueueStatsCountsWithoutTitles(t *testing.T) {
 	}
 }
 
-// Defect 3 (PRD 22f), counted: one click on "tambah" is one POST, and the two reads of the queue that
-// came 7 ms apart (the song changed and the add finished) are one GET. The rows are shown as Spotify
-// sent them: five identical rows stay five identical rows (the card never hides duplicates).
-func TestQueueCallsPerClickAndRowsAsSent(t *testing.T) {
+// Defect 3 (PRD 22f) and Fase 22g, B: one click on "tambah" is one song in the queue of Tunas and no call to
+// Spotify; the two reads of the queue that came 7 ms apart are one GET; the rows of Spotify are shown as
+// it sent them (five identical rows stay five) and apart from the songs of Tunas.
+func TestQueueAddIsLocalAndReadsShareOneCall(t *testing.T) {
 	var posts, gets atomic.Int32
 	body := `{"currently_playing":{"name":"Now","uri":"u0"},"queue":[` + strings.TrimSuffix(strings.Repeat(`{"name":"Same","uri":"u1","artists":[{"name":"X"}]},`, 5), ",") + `]}`
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,30 +46,28 @@ func TestQueueCallsPerClickAndRowsAsSent(t *testing.T) {
 	s.auth.tok = tokens{Access: "TOK", Refresh: "R", Expires: time.Now().Add(time.Hour)}
 	s.state, s.deviceID = Siap, "dev1"
 	ctx := context.Background()
+	post(s, "state", map[string]any{"paused": false, "has_track": true, "uri": "u0", "position": float64(1000), "duration": float64(200000)})
 
-	// the add of a click: one POST, then one read
 	if msg := s.Queue(ctx, Track{Title: "Same", URI: "u1"}); msg != "" {
 		t.Fatal(msg)
 	}
-	rows, local, ok := s.QueueRows(ctx)
-	if posts.Load() != 1 || gets.Load() != 1 {
+	rows, ok := s.QueueList(ctx)
+	if posts.Load() != 0 || gets.Load() != 1 {
 		t.Fatalf("one click: %d POST, %d GET", posts.Load(), gets.Load())
 	}
-	if local || !ok || len(rows) != 5 {
-		t.Fatalf("rows as sent: %d local=%v ok=%v", len(rows), local, ok)
+	spotify := 0
+	for _, r := range rows {
+		if r.FromSpotify {
+			spotify++
+		}
 	}
-	// the song-change read, 7 ms later: the same answer, no second call
+	if !ok || len(rows) != 6 || spotify != 5 || rows[0].FromSpotify {
+		t.Fatalf("rows %d (from Spotify %d) ok=%v", len(rows), spotify, ok)
+	}
 	time.Sleep(7 * time.Millisecond)
-	if rows2, _, _ := s.QueueRows(ctx); len(rows2) != 5 || gets.Load() != 1 {
+	if rows2, _ := s.QueueList(ctx); len(rows2) != 6 || gets.Load() != 1 {
 		t.Fatalf("a read 7 ms later made a call: %d GET", gets.Load())
 	}
-	// a later add makes the next read go out again
-	_ = s.Queue(ctx, Track{Title: "Other", URI: "u2"})
-	_, _, _ = s.QueueRows(ctx)
-	if gets.Load() != 2 {
-		t.Fatalf("after an add the queue must be read again: %d GET", gets.Load())
-	}
-	// the log has counts and no title
 	out := logs.String()
 	if !strings.Contains(out, "items=5") || !strings.Contains(out, "distinct=1") {
 		t.Fatalf("no counts in the log: %s", out)
@@ -93,7 +91,7 @@ func TestQueueReadsTogetherShareOneCall(t *testing.T) {
 	s.state, s.deviceID = Siap, "dev1"
 	done := make(chan struct{}, 3)
 	for i := 0; i < 3; i++ {
-		go func() { s.QueueRows(context.Background()); done <- struct{}{} }()
+		go func() { s.spotifyQueue(context.Background()); done <- struct{}{} }()
 	}
 	for i := 0; i < 3; i++ {
 		<-done

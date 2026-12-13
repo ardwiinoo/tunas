@@ -152,6 +152,7 @@ const (
 	CmdMusicClose
 	CmdMusicShuffle
 	CmdMusicRepeat
+	CmdMusicReclaim
 	CmdCharacter
 	CmdLog
 	CmdConfigDir
@@ -203,6 +204,9 @@ type MusicControl interface {
 	PlayRow(ctx context.Context, r MusicRow) string               // "" = done, else a message
 	AddRow(ctx context.Context, r MusicRow) string
 	QueueRows(ctx context.Context) (rows []MusicRow, note string, ok bool)
+	RemoveRow(i int, uri string) string // the queue of Tunas: the song shown at row i (from 0), found by its URI; the text is an explanation or ""
+	ClearQueue() string                 // empties the queue of Tunas (the card already asked twice)
+	UndoRemove() string                 // takes back the last removal
 	SetVolume(pct int)
 	Cover(ctx context.Context, url string) []byte // nil: no cover (the card shows a note)
 }

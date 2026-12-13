@@ -165,6 +165,12 @@ func (s *Service) Run(ctx context.Context, c Cmd) string {
 		return "Ditambah ke antrean: " + tr.Title + " · " + tr.Artist
 	case KQueueView:
 		return s.QueueView(ctx)
+	case KRemove:
+		return s.Remove(c.N)
+	case KClear:
+		return s.Clear(c.N == 1)
+	case KUndo:
+		return s.Undo()
 	case KPause, KResume, KNext, KPrev, KVolume:
 		if !s.connected() {
 			return notConnected
@@ -292,35 +298,150 @@ func (s *Service) repeat(ctx context.Context, mode string) string {
 	return map[string]string{RepeatOff: "Ulangi: mati.", RepeatTrack: "Ulangi: lagu ini.", RepeatContext: "Ulangi: daftar putar atau album."}[mode]
 }
 
-// QueueView is the text of /queue. The Web API queue is read when Spotify lets the app; when it
-// does not (the endpoint is not available to the app, or it answers with an error other than a
-// login or quota problem), the list of what was added through /add is shown with a clear note.
+// QueueRow is one row of the queue as the card and /queue show it.
+type QueueRow struct {
+	Track
+	Locked      bool // handed to Spotify: it cannot be removed
+	FromSpotify bool // in the queue of Spotify but not put there by Tunas (for example from the phone): it cannot be removed
+}
+
+// QueueList is the queue: first the songs of Tunas (the locked ones marked), then, apart, what Spotify
+// has in its own queue that did not come from Tunas. spotifyOK is false when Spotify's queue cannot be read.
+func (s *Service) QueueList(ctx context.Context) (rows []QueueRow, spotifyOK bool) {
+	items := s.tq.Items()
+	handed := 0
+	for _, it := range items {
+		rows = append(rows, QueueRow{Track: it.Track, Locked: it.Handed})
+		if it.Handed {
+			handed++
+		}
+	}
+	if !s.connected() {
+		return rows, false
+	}
+	sp, ok := s.spotifyQueue(ctx)
+	if !ok {
+		return rows, false
+	}
+	// the songs that Tunas handed over are the first ones of Spotify's queue: they are shown above, as locked
+	skip := 0
+	for skip < len(sp) && skip < handed {
+		skip++
+	}
+	for _, t := range sp[skip:] {
+		rows = append(rows, QueueRow{Track: t, Locked: true, FromSpotify: true})
+	}
+	return rows, true
+}
+
+// QueueView is the text of /queue: the numbered songs of Tunas, and apart the ones that come from Spotify.
 func (s *Service) QueueView(ctx context.Context) string {
 	if !s.connected() {
 		return notConnected
 	}
-	status, b, err := s.call(ctx, http.MethodGet, "/me/player/queue", nil, nil)
-	if err != nil {
-		if isReauth(err) {
-			s.setState(Galat, ErrAuth)
-			return Message(ErrAuth)
+	rows, ok := s.QueueList(ctx)
+	var b strings.Builder
+	n := 0
+	for _, r := range rows {
+		if r.FromSpotify {
+			continue
 		}
-		return s.localQueue()
+		n++
+		if n == 1 {
+			b.WriteString("Antrean Tunas:\n")
+		}
+		if n > MaxQueueRows {
+			continue
+		}
+		lock := ""
+		if r.Locked {
+			lock = " (sudah diserahkan ke Spotify)"
+		}
+		fmt.Fprintf(&b, "%d. %s · %s%s\n", n, r.Title, r.Artist, lock)
 	}
-	switch status {
-	case http.StatusUnauthorized:
-		return Message(ErrAuth)
-	case http.StatusTooManyRequests:
-		return Message(ErrQuota)
+	if n > MaxQueueRows {
+		fmt.Fprintf(&b, "dan %d lagi\n", n-MaxQueueRows)
 	}
-	if status != http.StatusOK {
-		return s.localQueue()
+	if n == 0 {
+		b.WriteString("Antrean Tunas kosong. Tambah lagu dengan /add <judul>.\n")
+	} else {
+		b.WriteString("Hapus dengan /remove <nomor> atau /clear.\n")
 	}
-	cur, rows, ok := ParseQueue(b)
 	if !ok {
-		return s.localQueue()
+		b.WriteString("Antrean Spotify tidak bisa dibaca; hanya antrean Tunas yang tampil.")
+		return strings.TrimRight(b.String(), "\n")
 	}
-	return FormatQueue(cur, rows, "")
+	first := true
+	for _, r := range rows {
+		if !r.FromSpotify {
+			continue
+		}
+		if first {
+			b.WriteString("Dari Spotify (tidak bisa dihapus dari sini):\n")
+			first = false
+		}
+		fmt.Fprintf(&b, "- %s · %s\n", r.Title, r.Artist)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// Remove takes out song number n (from 1) of the queue of Tunas. A locked song is explained, not an error.
+func (s *Service) Remove(n int) string {
+	if n < 1 || n > s.tq.Len() {
+		return fmt.Sprintf("Nomor %d tidak ada. Lihat /queue (1 sampai %d).", n, s.tq.Len())
+	}
+	if _, err := s.tq.Remove(n-1, s.now()); err != nil {
+		if err == ErrHandedOff {
+			return "Lagu itu sudah diserahkan ke Spotify dan tidak bisa dihapus lagi."
+		}
+		return err.Error()
+	}
+	return fmt.Sprintf("Dihapus. /undo dalam %d detik untuk mengembalikannya.", int(UndoFor/time.Second))
+}
+
+// RemoveRow removes the song the card shows at row i (from 0). The card may be a moment behind the queue, so the
+// song is found by its URI when the row moved; a click never removes another song.
+func (s *Service) RemoveRow(i int, uri string) string {
+	if _, err := s.tq.RemoveURI(i, uri, s.now()); err != nil {
+		if err == ErrHandedOff {
+			return "Lagu itu sudah diserahkan ke Spotify dan tidak bisa dihapus lagi."
+		}
+		return "Antrean sudah berubah. Coba lagi."
+	}
+	return "Dihapus. /undo dalam 5 detik untuk mengembalikannya."
+}
+
+// Clear empties the queue of Tunas in two steps: the first call asks, the second within 15 s does it.
+func (s *Service) Clear(confirm bool) string {
+	n := s.tq.Len()
+	if n == 0 {
+		return "Antrean Tunas sudah kosong."
+	}
+	s.mu.Lock()
+	asked := s.clearAsk
+	if !confirm {
+		s.clearAsk = s.now()
+		s.mu.Unlock()
+		return fmt.Sprintf("Yakin mengosongkan %d lagu? Ketik /clear ya dalam 15 detik.", n)
+	}
+	s.clearAsk = time.Time{}
+	ok := !asked.IsZero() && s.now().Sub(asked) <= 15*time.Second
+	s.mu.Unlock()
+	if !ok {
+		return "Ketik /clear dulu, lalu /clear ya."
+	}
+	return fmt.Sprintf("%d lagu dihapus dari antrean Tunas.", s.tq.Clear())
+}
+
+// ClearNow empties the queue of Tunas at once: the card asked twice before it calls this.
+func (s *Service) ClearNow() int { return s.tq.Clear() }
+
+// Undo takes back the last removal (within UndoFor).
+func (s *Service) Undo() string {
+	if err := s.tq.Undo(s.now()); err != nil {
+		return "Tidak ada hapus yang bisa diurungkan."
+	}
+	return "Dikembalikan."
 }
 
 // queueFresh is how long a read of the queue is reused. The card asked for the queue twice within
@@ -328,10 +449,9 @@ func (s *Service) QueueView(ctx context.Context) string {
 const queueFresh = 1500 * time.Millisecond
 
 type queueCache struct {
-	at    time.Time
-	rows  []Track
-	local bool
-	ok    bool
+	at   time.Time
+	rows []Track
+	ok   bool
 }
 
 // QueueStats counts a queue without showing any of it: how many items, how many different URIs, and how
@@ -347,48 +467,26 @@ func QueueStats(cur *Track, rows []Track) (n, distinct, sameAsCurrent int) {
 	return len(rows), len(seen), sameAsCurrent
 }
 
-// QueueRows is the queue for the card: the songs after the one playing (never the one playing), from
-// Spotify when it lets the app read it, else the local list of /add with local true. The rows are what
-// Spotify answered, as they are: a repeated song is shown repeated. Reads that come together or within
-// queueFresh share one call; a song added through Queue makes the next read go out again.
-func (s *Service) QueueRows(ctx context.Context) (rows []Track, local bool, ok bool) {
-	if !s.connected() {
-		return nil, false, false
-	}
+// spotifyQueue is the queue of Spotify, as it answered: the songs after the one playing. Reads that come
+// together or within queueFresh share one call; a song handed over makes the next read go out again.
+func (s *Service) spotifyQueue(ctx context.Context) ([]Track, bool) {
 	s.qmu.Lock()
 	defer s.qmu.Unlock()
 	if c := s.qcache; !c.at.IsZero() && s.now().Sub(c.at) < queueFresh && s.now().Sub(c.at) >= 0 {
-		return append([]Track(nil), c.rows...), c.local, c.ok
+		return append([]Track(nil), c.rows...), c.ok
 	}
-	rows, local, ok = s.readQueue(ctx)
-	s.qcache = queueCache{at: s.now(), rows: append([]Track(nil), rows...), local: local, ok: ok}
-	return rows, local, ok
-}
-
-func (s *Service) readQueue(ctx context.Context) (rows []Track, local bool, ok bool) {
 	status, b, err := s.call(ctx, http.MethodGet, "/me/player/queue", nil, nil)
+	var rows []Track
+	ok := false
 	if err == nil && status == http.StatusOK {
 		if cur, r, parsed := ParseQueue(b); parsed {
 			n, distinct, same := QueueStats(cur, r)
 			s.log.Info("music queue read", "items", n, "distinct", distinct, "same_as_playing", same)
-			return r, false, true
+			rows, ok = r, true
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]Track(nil), s.added...), true, true
-}
-
-func (s *Service) localQueue() string {
-	s.mu.Lock()
-	rows := append([]Track(nil), s.added...)
-	np, has := s.np, s.hasNP
-	s.mu.Unlock()
-	var cur *Track
-	if has {
-		cur = &Track{Title: np.Title, Artist: np.Artist}
-	}
-	return FormatQueue(cur, rows, QueueNote)
+	s.qcache = queueCache{at: s.now(), rows: append([]Track(nil), rows...), ok: ok}
+	return rows, ok
 }
 
 // ParseQueue reads the answer of GET /me/player/queue: the song playing and the songs after it.

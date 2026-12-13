@@ -521,16 +521,17 @@ func TestCommandFlowSearchPlayQueue(t *testing.T) {
 	if out := s.Command(ctx, "2"); out != "Memutar: Dua · B" {
 		t.Fatalf("%q", out)
 	}
+	post(s, "state", map[string]any{"paused": false, "has_track": true, "uri": "u", "position": float64(1000), "duration": float64(200000)})
 	if out := s.Command(ctx, "antre 4"); !strings.Contains(out, "Empat") {
 		t.Fatalf("%q", out)
 	}
 	if out := s.Command(ctx, "putar 9"); !strings.Contains(out, "Pilih nomor 1 sampai 5") {
 		t.Fatalf("%q", out)
 	}
-	if strings.Join(paths, ",") != "GET /search,PUT /me/player/play,POST /me/player/queue" {
+	if strings.Join(paths, ",") != "GET /search,PUT /me/player/play" {
 		t.Fatalf("%v", paths)
 	}
-	if s.Status().APICalls != 3 {
+	if s.Status().APICalls != 2 {
 		t.Fatalf("%d calls counted", s.Status().APICalls)
 	}
 }

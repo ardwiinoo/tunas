@@ -96,7 +96,7 @@ func ConnLine(st Status) Conn {
 		return Conn{Kind: ConnOff, Text: "Terputus"}
 	case Mulai:
 		return Conn{Kind: ConnConnecting, Text: "Menghubungkan", Connecting: true}
-	case Siap, Memutar, Jeda:
+	case Siap, Memutar, Jeda, DiambilAlih:
 		return Conn{Kind: ConnOn, Text: "Terhubung"}
 	case Galat:
 		if st.NeedLogin || st.Code == ErrAuth {

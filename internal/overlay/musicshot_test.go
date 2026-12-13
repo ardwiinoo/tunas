@@ -23,10 +23,12 @@ func TestMusicCardScreenshot(t *testing.T) {
 		card := NewMusicCard()
 		card.Update(MusicSnap{Conn: music.ConnLine(music.Status{State: music.Memutar}), HasTrack: true, Title: "Judul lagu yang cukup panjang sampai harus dipotong di sini",
 			Artist: "Nama Artis", Pos: 41 * time.Second, Dur: 213 * time.Second, At: time.Unix(100, 0), Volume: 60, Modes: true, Shuffle: true, Repeat: music.RepeatTrack,
-			Queue: []MusicRow{{"Lagu Berikut Satu", "Artis A", ""}, {"Dua", "B", ""}, {"Tiga", "C", ""}, {"Empat", "D", ""}, {"Lima", "E", ""}, {"Enam", "F", ""}, {"Tujuh", "G", ""}}})
+			Queue: []MusicRow{{Title: "Lagu Berikut Satu", Artist: "Artis A", URI: ""}, {Title: "Dua", Artist: "B", URI: "", Locked: true}, {Title: "Tiga", Artist: "C", URI: "", FromSpotify: true}, {Title: "Empat", Artist: "D", URI: ""}, {Title: "Lima", Artist: "E", URI: ""}, {Title: "Enam", Artist: "F", URI: ""}, {Title: "Tujuh", Artist: "G", URI: ""}}})
 		card.Type([]rune("kopi senja"))
-		card.SetResults([]MusicRow{{"Kopi Senja", "Penyanyi", ""}, {"Senja di Kota", "Band", ""}, {"Kopi", "Lain", ""}}, "")
+		card.SetResults([]MusicRow{{Title: "Kopi Senja", Artist: "Penyanyi", URI: ""}, {Title: "Senja di Kota", Artist: "Band", URI: ""}, {Title: "Kopi", Artist: "Lain", URI: ""}}, "")
 		card.Key(MuDown)
+		card.ShowUndo()
+		card.q.hover = 1
 		DrawMusic(cv, card, nil, f, Measurer(f1), s, time.Unix(100, 0))
 		out, _ := os.Create(dir + "/card" + map[float64]string{1: "1", 2: "2"}[s] + ".png")
 		_ = png.Encode(out, cv.Img)

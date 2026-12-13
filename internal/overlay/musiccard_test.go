@@ -346,11 +346,11 @@ func TestClicksOnEveryButtonOnEveryScale(t *testing.T) {
 		if r := c.Click(x0+l.VolBar.W/2, y0); r.Pct < 49 || r.Pct > 51 {
 			t.Errorf("volume in the middle: %d", r.Pct)
 		}
-		if !c.Dragging() || c.Drag(x0+l.VolBar.W*0.25).Pct != 25 {
+		if !c.Dragging() || c.Drag(x0+l.VolBar.W*0.25, y0).Pct != 25 {
 			t.Error("volume drag")
 		}
 		c.Release()
-		if c.Drag(x0).Kind != MuNone {
+		if c.Drag(x0, 0).Kind != MuNone {
 			t.Error("a drag after the release")
 		}
 	}
@@ -658,5 +658,72 @@ func TestModeWordsAreFourDifferentTexts(t *testing.T) {
 	words := map[string]bool{music.RepeatText(music.RepeatOff): true, music.RepeatText(music.RepeatContext): true, music.RepeatText(music.RepeatTrack): true}
 	if len(words) != 3 || music.ShuffleText(true) == music.ShuffleText(false) {
 		t.Fatalf("%v", words)
+	}
+}
+
+// ---- 22g: the notices of the card ----
+
+func TestWhileAnotherDevicePlaysTheControlsDoNothingAndTheButtonReclaims(t *testing.T) {
+	for _, s := range muScales {
+		c := NewMusicCard()
+		c.Update(MusicSnap{Conn: music.ConnLine(music.Status{State: music.DiambilAlih}), Volume: 50, Modes: true, Taken: true})
+		l := c.Layout()
+		press := func(r Rect) MuReq {
+			x, y := centre(r)
+			px, py := c.PointerAt((x+muMargin)*s, (y+muMargin)*s, s)
+			c.Click(px, py)
+			return c.ClickUp(px, py)
+		}
+		for name, r := range map[string]Rect{"toggle": l.Toggle, "prev": l.Prev, "next": l.Next, "shuffle": l.Shuffle, "repeat": l.Repeat} {
+			if got := press(r); got.Kind != MuNone {
+				t.Errorf("scale %v: %s acted while another device plays: %+v", s, name, got)
+			}
+		}
+		if got := press(l.NoticeBtn); got.Kind != MuReclaim {
+			t.Errorf("scale %v: the button gave %+v", s, got)
+		}
+		if got := press(l.CloseBtn); got.Kind != MuClose {
+			t.Errorf("scale %v: close gave %+v", s, got)
+		}
+	}
+}
+
+func TestSilentNoticeOffersReconnectOnlyWhenTheRepairsFailed(t *testing.T) {
+	c := NewMusicCard()
+	c.Update(MusicSnap{Conn: music.ConnLine(music.Status{State: music.Memutar}), Silent: true})
+	x, y := centre(c.Layout().NoticeBtn)
+	c.Click(x, y)
+	if r := c.ClickUp(x, y); r.Kind != MuNone {
+		t.Fatalf("a button before the repairs failed: %+v", r)
+	}
+	c.Update(MusicSnap{Conn: music.ConnLine(music.Status{State: music.Memutar}), Silent: true, GaveUp: true})
+	c.Click(x, y)
+	if r := c.ClickUp(x, y); r.Kind != MuConnect {
+		t.Fatalf("reconnect: %+v", r)
+	}
+}
+
+func TestNoticesDrawAndTheBarDoesNotOverwriteThem(t *testing.T) {
+	f, _ := NewFace(testFontPx)
+	w, h := MusicNeed()
+	for _, snap := range []MusicSnap{{Taken: true}, {Silent: true, GaveUp: true}, {Silent: true}} {
+		cv := NewCanvas(w, h)
+		card := NewMusicCard()
+		snap.Conn = music.ConnLine(music.Status{State: music.Memutar})
+		snap.Volume = 50
+		card.Update(snap)
+		DrawMusic(cv, card, nil, f, Measurer(f), 1, time.Unix(100, 0))
+		before := append([]byte(nil), cv.Img.Pix...)
+		DrawMusicBar(cv.Img, card, 1, time.Unix(101, 0))
+		l := card.Layout()
+		x0, y0, x1, y1 := l.NoticeBtn.px(1, card.OX, card.OY)
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				i := cv.Img.PixOffset(x, y)
+				if string(before[i:i+4]) != string(cv.Img.Pix[i:i+4]) {
+					t.Fatalf("the bar wrote over the notice at %d,%d", x, y)
+				}
+			}
+		}
 	}
 }

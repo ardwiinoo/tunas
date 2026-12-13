@@ -11,26 +11,29 @@ type State int
 
 // The states of the player.
 const (
-	Mati    State = iota // no host window
-	Mulai                // the host is starting or connecting
-	Siap                 // the device "Tunas" is ready, nothing plays
-	Memutar              // playing
-	Jeda                 // paused
-	Galat                // an error (see Code)
+	Mati        State = iota // no host window
+	Mulai                    // the host is starting or connecting
+	Siap                     // the device "Tunas" is ready, nothing plays
+	Memutar                  // playing
+	Jeda                     // paused
+	Galat                    // an error (see Code)
+	DiambilAlih              // another device plays on the owner's account: Tunas stopped and waits (Fase 22g, C)
 )
 
 func (s State) String() string {
-	return [...]string{"mati", "mulai", "siap", "memutar", "jeda", "galat"}[s]
+	return [...]string{"mati", "mulai", "siap", "memutar", "jeda", "galat", "diambil_alih"}[s]
 }
 
 // Status is what the menu shows.
 type Status struct {
-	State     State
-	LoggedIn  bool
-	Code      string // the error code when State is Galat
-	APICalls  int    // Web API calls in the last hour
-	WindowOn  bool   // the host window is on the screen (for the one click)
-	NeedLogin bool   // "Perlu masuk Spotify lagi"
+	State       State
+	LoggedIn    bool
+	Code        string     // the error code when State is Galat
+	APICalls    int        // Web API calls in the last hour
+	WindowOn    bool       // the host window is on the screen (for the one click)
+	NeedLogin   bool       // "Perlu masuk Spotify lagi"
+	Audio       AudioState // the sound: out, silent or not known
+	AudioGaveUp bool       // the repairs did not help: the card offers "Sambungkan ulang"
 }
 
 // Error codes (the log holds these, never a title).
@@ -79,8 +82,8 @@ func Message(code string) string {
 func Apply(cur State, name string, paused, hasTrack bool, message string) (State, string) {
 	switch name {
 	case "ready":
-		if cur == Memutar || cur == Jeda {
-			return cur, ""
+		if cur == Memutar || cur == Jeda || cur == DiambilAlih {
+			return cur, "" // a device that is ready again does not take the music back
 		}
 		return Siap, ""
 	case "not_ready":
@@ -91,7 +94,7 @@ func Apply(cur State, name string, paused, hasTrack bool, message string) (State
 			if cur == Memutar || cur == Jeda {
 				return Siap, ""
 			}
-			return cur, ""
+			return cur, "" // also DiambilAlih: an empty state is no news there
 		case paused:
 			return Jeda, ""
 		default:
@@ -120,3 +123,12 @@ func closeDue(st State, idleSince, now time.Time, after time.Duration) bool {
 	}
 	return now.Sub(idleSince) >= after
 }
+
+// The words of the takeover (Fase 22g, C).
+const (
+	TakenOverBubble = "Spotify diputar di perangkat lain, Tunas berhenti."
+	TakenOverCard1  = "Sedang diputar di perangkat lain."
+	TakenOverCard2  = "Tunas berhenti."
+	ReclaimedBubble = "Memutar di Tunas; perangkat lain berhenti."
+	ReclaimGap      = 5 * time.Second // the least time between two takeovers made by Tunas
+)
