@@ -3,6 +3,7 @@
 package music
 
 import (
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -20,7 +21,10 @@ var (
 
 // job is a Windows Job Object. With JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, closing the handle (also when
 // the agent itself ends) ends every process of the player.
-type job struct{ h syscall.Handle }
+type job struct {
+	mu sync.Mutex // the guard asks for the pids while Stop closes the job
+	h  syscall.Handle
+}
 
 type basicLimit struct {
 	PerProcessUserTimeLimit, PerJobUserTimeLimit int64
@@ -49,11 +53,13 @@ func newJob() (*job, error) {
 		syscall.CloseHandle(syscall.Handle(h))
 		return nil, err
 	}
-	return &job{syscall.Handle(h)}, nil
+	return &job{h: syscall.Handle(h)}, nil
 }
 
 // assign puts the process (and so the processes it starts from now on) in the Job.
 func (j *job) assign(pid uint32) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
 	p, _, err := pOpenProcess.Call(0x0100|0x0001, 0, uintptr(pid)) // PROCESS_SET_QUOTA | PROCESS_TERMINATE
 	if p == 0 {
 		return err
@@ -67,6 +73,11 @@ func (j *job) assign(pid uint32) error {
 
 // pids lists the processes in the Job.
 func (j *job) pids() []uint32 {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.h == 0 {
+		return nil
+	}
 	var buf [2 + 256]uintptr // JOBOBJECT_BASIC_PROCESS_ID_LIST: two counts, then the ids
 	r, _, _ := pQueryInformationJob.Call(uintptr(j.h), 3, uintptr(unsafe.Pointer(&buf[0])), unsafe.Sizeof(buf), 0)
 	if r == 0 {
@@ -82,7 +93,12 @@ func (j *job) pids() []uint32 {
 }
 
 func (j *job) close() {
-	if j != nil && j.h != 0 {
+	if j == nil {
+		return
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.h != 0 {
 		syscall.CloseHandle(j.h)
 		j.h = 0
 	}

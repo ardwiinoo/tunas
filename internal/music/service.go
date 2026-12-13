@@ -166,6 +166,9 @@ func (s *Service) startHost(show bool) {
 		s.host.Stop()
 	}
 	h := s.mk()
+	if g, ok := h.(interface{ SetHideLog(func()) }); ok {
+		g.SetHideLog(func() { s.log.Info("host window hidden") }) // no title, nothing about the window
+	}
 	s.host, s.showing = h, show
 	s.mu.Unlock()
 	if err := h.Start("http://"+Addr+"/player", show); err != nil {

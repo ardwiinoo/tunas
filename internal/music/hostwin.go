@@ -53,8 +53,11 @@ func InAltTab(w WinInfo) bool {
 // QuietOnce changes every window of the player into a hidden tool window; it returns how many it
 // changed. A window of another program is never touched.
 func QuietOnce(ws WindowSystem, root uint32) int {
+	return quietFamily(ws, ws.Family(root))
+}
+
+func quietFamily(ws WindowSystem, family map[uint32]bool) int {
 	n := 0
-	family := ws.Family(root)
 	if len(family) == 0 {
 		return 0
 	}
@@ -73,14 +76,23 @@ func QuietOnce(ws WindowSystem, root uint32) int {
 	return n
 }
 
-// quiet runs QuietOnce often for a while after the window was started (the window appears a
-// moment after the process), then stops: it costs nothing while the music plays.
+// GuardEvery is how often the guard looks for a new window once the player is up. A window that
+// Edge opens later (a reload, a crash restart, a second window of the profile after the laptop woke
+// up) is hidden within this time; the PRD asks for 200 ms at most. Before 22f the guard stopped
+// after 20 s, and a window that came later showed up in the taskbar and in Alt+Tab.
+const GuardEvery = 100 * time.Millisecond
+
+// quiet is the guard of the player window: it runs fast while the window is made, then every
+// GuardEvery for as long as the player lives. One look is one EnumWindows call.
 type quiet struct {
 	mu   sync.Mutex
 	stop chan struct{}
 }
 
-func (q *quiet) start(ws WindowSystem, root uint32, every, forHow time.Duration) {
+// start runs the guard. family says which processes belong to the player (the members of its Job).
+// fast is the period while the window is being made, for fastFor; after that every is used, until halt.
+// onHide is called once per look that had to hide a window; it gets no title, nothing about the window.
+func (q *quiet) start(ws WindowSystem, family func() map[uint32]bool, fast, fastFor, every time.Duration, onHide func()) {
 	q.mu.Lock()
 	if q.stop != nil {
 		close(q.stop)
@@ -89,18 +101,23 @@ func (q *quiet) start(ws WindowSystem, root uint32, every, forHow time.Duration)
 	q.stop = stop
 	q.mu.Unlock()
 	go func() {
-		t := time.NewTicker(every)
+		began := time.Now()
+		t := time.NewTimer(0)
 		defer t.Stop()
-		end := time.After(forHow)
 		for {
-			QuietOnce(ws, root)
 			select {
-			case <-t.C:
-			case <-end:
-				return
 			case <-stop:
 				return
+			case <-t.C:
 			}
+			if n := quietFamily(ws, family()); n > 0 && onHide != nil {
+				onHide()
+			}
+			d := every
+			if time.Since(began) < fastFor {
+				d = fast
+			}
+			t.Reset(d)
 		}
 	}()
 }

@@ -4,9 +4,11 @@ package music
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -176,5 +178,54 @@ func TestRealHostMemory(t *testing.T) {
 		t.Logf("%-46s job: %4d MB ws, %4d MB private, %2d processes | command line: %4d MB, %2d processes | widevine %s", v.name, ws, priv, n, oldMB, oldN, widevine)
 		s.Close()
 		time.Sleep(2 * time.Second)
+	}
+}
+
+// TestRealHostWindows lists every top-level window of the player's processes (class, visible, tool
+// window flag, in the taskbar or not; never a title) at several moments, and again after a second
+// window is opened in the same profile, the way a reload or a login does (TUNAS_REAL_MUSIC=1).
+func TestRealHostWindows(t *testing.T) {
+	if os.Getenv("TUNAS_REAL_MUSIC") == "" {
+		t.Skip("set TUNAS_REAL_MUSIC=1 to open a real Edge window")
+	}
+	old := Addr
+	Addr = "127.0.0.1:18888"
+	defer func() { Addr = old }()
+	s, _, _, _ := newSvc(t)
+	h := &edgeHost{}
+	s.mk = func() host { return h }
+	s.auth.tok = tokens{Access: "not-a-real-token", Refresh: "R", Expires: time.Now().Add(time.Hour)}
+	if err := s.serve(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.setState(Mulai, "")
+	s.startHost(false)
+	ws := systemWindows()
+	list := func(label string) {
+		in := map[uint32]bool{}
+		for _, p := range h.Pids() {
+			in[p] = true
+		}
+		var rows []string
+		for _, w := range ws.Windows() {
+			if !in[w.PID] {
+				continue
+			}
+			rows = append(rows, fmt.Sprintf("%s vis=%v tool=%v app=%v owner=%v taskbar=%v", w.Class, w.Visible, w.Ex&WSExToolWindow != 0, w.Ex&WSExAppWindow != 0, w.Owner != 0, InAltTab(w)))
+		}
+		t.Logf("%-28s procs=%d windows=%d\n    %s", label, len(in), len(rows), strings.Join(rows, "\n    "))
+	}
+	list("t=0.1s")
+	time.Sleep(3 * time.Second)
+	list("t=3s")
+	time.Sleep(27 * time.Second) // past the 20 s the quiet-down runs
+	list("t=30s")
+	exe, _ := findEdge()
+	second := exec.Command(exe, append(edgeArgs("http://"+Addr+"/player", h.Dir(), false), "--new-window")...)
+	_ = second.Start()
+	for _, d := range []time.Duration{100, 300, 1000, 3000} {
+		time.Sleep(d * time.Millisecond)
+		list(fmt.Sprintf("second window +%dms", d))
 	}
 }

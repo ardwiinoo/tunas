@@ -24,7 +24,8 @@ type edgeHost struct {
 	q   quiet
 	job *job // every process of the player is in it; closing it ends them all
 	// extra are flags added to the command line (the memory measurements try them one by one)
-	extra []string
+	extra  []string
+	onHide func()
 }
 
 // Pids are the processes of the player: the members of its Job, and no other process.
@@ -72,6 +73,9 @@ func findEdge() (string, error) {
 	return "", fmt.Errorf("msedge.exe not found")
 }
 
+// SetHideLog sets what is called when the guard hid a window; the service logs one line, no title.
+func (h *edgeHost) SetHideLog(f func()) { h.onHide = f }
+
 func (h *edgeHost) Dir() string { return h.dir }
 
 func (h *edgeHost) Start(pageURL string, show bool) error {
@@ -102,7 +106,21 @@ func (h *edgeHost) Start(pageURL string, show bool) error {
 			ws = systemWindows()
 		}
 		if ws != nil {
-			h.q.start(ws, uint32(h.cmd.Process.Pid), 15*time.Millisecond, 20*time.Second)
+			root := uint32(h.cmd.Process.Pid)
+			j := h.job
+			family := func() map[uint32]bool {
+				if j != nil {
+					m := map[uint32]bool{}
+					for _, p := range j.pids() {
+						m[p] = true
+					}
+					if len(m) > 0 {
+						return m
+					}
+				}
+				return ws.Family(root)
+			}
+			h.q.start(ws, family, 15*time.Millisecond, 20*time.Second, GuardEvery, h.onHide)
 		}
 	}
 	return nil
