@@ -205,13 +205,25 @@ func DrawMusic(c *Canvas, card *MusicCard, cover *ImageCard, face font.Face, mea
 	} else {
 		iconPlay(c, x, y, w, h, s, muInk)
 	}
+	if snap.Modes { // repeat and shuffle show the real state of the player: a shape each, and two words
+		x, y, w, h = at(l.Shuffle)
+		iconShuffle(c, x, y, w, h, s, modeColour(snap.Shuffle))
+		x, y, w, h = at(l.Repeat)
+		iconRepeat(c, x, y, w, h, s, snap.Repeat)
+		words := music.ShuffleText(snap.Shuffle) + " · " + music.RepeatText(snap.Repeat)
+		put(clip(words, measure, l.ModeText.W), l.ModeText.X+l.ModeText.W-math.Min(measure(words), l.ModeText.W), l.ModeText.Y, muMuted)
+	}
 	x, y, w, h = at(l.VolIcon)
 	iconVolume(c, x, y, w, h, s, muInk)
 
 	// the queue: never the song that plays; at most five rows
 	put(muTxtQueue, l.QueueLabel.X, l.QueueLabel.Y, muInk)
 	if snap.QueueNote != "" {
-		put(clip(snap.QueueNote, measure, l.QueueLabel.W-measure(muTxtQueue)-8), l.QueueLabel.X+measure(muTxtQueue)+8, l.QueueLabel.Y, muMuted)
+		room := l.QueueLabel.W - measure(muTxtQueue) - 8
+		if snap.Modes {
+			room -= l.ModeText.W + 8 // the words of repeat and shuffle have the right end of the line
+		}
+		put(clip(snap.QueueNote, measure, room), l.QueueLabel.X+measure(muTxtQueue)+8, l.QueueLabel.Y, muMuted)
 	}
 	switch {
 	case len(snap.Queue) == 0:
@@ -294,6 +306,73 @@ func iconPrev(c *Canvas, x, y, w, h float32, s float64, col color.RGBA) {
 	p.LineTo(x+w*0.34, y+h*0.78)
 	p.Close()
 	c.Fill(&p, col)
+}
+
+// modeColour is the ink of a mode button: strong when the mode is on, faint when it is off.
+func modeColour(on bool) color.RGBA {
+	if on {
+		return muAccnt
+	}
+	return muMuted
+}
+
+// iconShuffle is two arrows that cross.
+func iconShuffle(c *Canvas, x, y, w, h float32, s float64, col color.RGBA) {
+	var a Path
+	a.MoveTo(x+w*0.2, y+h*0.32)
+	a.LineTo(x+w*0.42, y+h*0.32)
+	a.LineTo(x+w*0.58, y+h*0.68)
+	a.LineTo(x+w*0.76, y+h*0.68)
+	a.MoveTo(x+w*0.2, y+h*0.68)
+	a.LineTo(x+w*0.42, y+h*0.68)
+	a.LineTo(x+w*0.58, y+h*0.32)
+	a.LineTo(x+w*0.76, y+h*0.32)
+	c.Stroke(&a, float32(1.6*s), col)
+	for _, yy := range []float32{0.32, 0.68} { // the two heads
+		var t Path
+		t.MoveTo(x+w*0.74, y+h*(yy-0.12))
+		t.LineTo(x+w*0.88, y+h*yy)
+		t.LineTo(x+w*0.74, y+h*(yy+0.12))
+		t.Close()
+		c.Fill(&t, col)
+	}
+}
+
+// iconRepeat is a loop with a head. Off: faint, with a slash across. All: strong. One song: strong, and a
+// short bar of a "1" in the middle of the loop, so that the three modes are three shapes.
+func iconRepeat(c *Canvas, x, y, w, h float32, s float64, mode string) {
+	col := modeColour(mode != music.RepeatOff)
+	var l Path
+	l.MoveTo(x+w*0.3, y+h*0.3)
+	l.LineTo(x+w*0.74, y+h*0.3)
+	l.LineTo(x+w*0.74, y+h*0.5)
+	l.MoveTo(x+w*0.7, y+h*0.7)
+	l.LineTo(x+w*0.26, y+h*0.7)
+	l.LineTo(x+w*0.26, y+h*0.5)
+	c.Stroke(&l, float32(1.6*s), col)
+	var head Path
+	head.MoveTo(x+w*0.62, y+h*0.18)
+	head.LineTo(x+w*0.78, y+h*0.3)
+	head.LineTo(x+w*0.62, y+h*0.42)
+	head.Close()
+	head.MoveTo(x+w*0.38, y+h*0.58)
+	head.LineTo(x+w*0.22, y+h*0.7)
+	head.LineTo(x+w*0.38, y+h*0.82)
+	head.Close()
+	c.Fill(&head, col)
+	switch mode {
+	case music.RepeatTrack:
+		var one Path
+		one.MoveTo(x+w*0.46, y+h*0.4)
+		one.LineTo(x+w*0.52, y+h*0.36)
+		one.LineTo(x+w*0.52, y+h*0.64)
+		c.Stroke(&one, float32(1.6*s), col)
+	case music.RepeatOff:
+		var cut Path
+		cut.MoveTo(x+w*0.18, y+h*0.84)
+		cut.LineTo(x+w*0.82, y+h*0.16)
+		c.Stroke(&cut, float32(1.6*s), col)
+	}
 }
 
 func iconVolume(c *Canvas, x, y, w, h float32, s float64, col color.RGBA) {

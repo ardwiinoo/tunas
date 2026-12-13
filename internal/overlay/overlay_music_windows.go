@@ -139,6 +139,10 @@ func (o *Overlay) musicRequest(r MuReq, now time.Time) {
 		m.Do(CmdMusicNext)
 	case MuPrev:
 		m.Do(CmdMusicPrev)
+	case MuShuffle:
+		m.Do(CmdMusicShuffle)
+	case MuRepeat:
+		m.Do(CmdMusicRepeat)
 	case MuConnect:
 		m.Do(CmdMusicConnect)
 	case MuDisconnect:

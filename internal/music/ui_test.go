@@ -246,9 +246,14 @@ func TestShuffleRepeatAndVolume(t *testing.T) {
 	s.auth.tok = tokens{Access: "TOK", Refresh: "R", Expires: time.Now().Add(time.Hour)}
 	s.state, s.deviceID = Siap, "dev1"
 	ctx := context.Background()
+	player := func(shuffle bool) { // what the page reports after Spotify changed the mode
+		post(s, "state", map[string]any{"paused": false, "has_track": true, "uri": "u", "shuffle": shuffle, "repeat_mode": float64(0)})
+	}
+	player(false)
 	if o := s.Slash(ctx, "shuffle", ""); o != "Acak: nyala." {
 		t.Fatal(o)
 	}
+	player(true) // the toggle follows the real player, not a copy kept in the program
 	if o := s.Slash(ctx, "shuffle", ""); o != "Acak: mati." {
 		t.Fatal(o)
 	}
@@ -366,5 +371,75 @@ func TestNoTitleArtistQueryOrCoverInTheLog(t *testing.T) {
 		if strings.Contains(out, secret) {
 			t.Fatalf("%q is in the log:\n%s", secret, out)
 		}
+	}
+}
+
+func TestRepeatCyclesOffContextTrackOff(t *testing.T) {
+	cur := RepeatOff
+	var seen []string
+	for i := 0; i < 4; i++ {
+		cur = NextRepeat(cur)
+		seen = append(seen, cur)
+	}
+	if strings.Join(seen, ",") != "context,track,off,context" {
+		t.Fatalf("cycle %v", seen)
+	}
+	if NextRepeat("") != RepeatContext || NextRepeat("garbage") != RepeatOff {
+		t.Fatal("unknown modes")
+	}
+	for n, want := range map[int]string{0: RepeatOff, 1: RepeatContext, 2: RepeatTrack, 9: RepeatOff} {
+		if got := RepeatFromSDK(n); got != want {
+			t.Errorf("sdk %d: %s", n, got)
+		}
+	}
+	texts := map[string]bool{}
+	for _, m := range []string{RepeatOff, RepeatContext, RepeatTrack} {
+		texts[RepeatText(m)] = true
+	}
+	if len(texts) != 3 {
+		t.Fatalf("the three modes need three different words: %v", texts)
+	}
+}
+
+// the card mirrors the real player: the state comes from the page, and one press sends the next mode
+func TestRepeatAndShuffleFollowThePlayerAndHideWhenSpotifyRefuses(t *testing.T) {
+	var got []string
+	status := 204
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.Path+"?"+r.URL.Query().Get("state"))
+		w.WriteHeader(status)
+	}))
+	defer ts.Close()
+	s, logs, _, _ := newSvc(t)
+	s.api = ts.URL
+	s.auth.tok = tokens{Access: "TOK", Refresh: "R", Expires: time.Now().Add(time.Hour)}
+	s.state, s.deviceID = Memutar, "dev1"
+	post(s, "state", map[string]any{"paused": false, "has_track": true, "uri": "u", "shuffle": true, "repeat_mode": float64(1)})
+	np, ok := s.Now()
+	if !ok || !np.Shuffle || np.Repeat != RepeatContext {
+		t.Fatalf("the page state was not kept: %+v", np)
+	}
+	ctx := context.Background()
+	if o := s.CycleRepeat(ctx); !strings.Contains(o, "lagu ini") {
+		t.Fatalf("context -> track: %q", o)
+	}
+	if o := s.ToggleShuffle(ctx); o != "Acak: mati." {
+		t.Fatalf("shuffle on -> off: %q", o)
+	}
+	if strings.Join(got, "|") != "PUT /me/player/repeat?track|PUT /me/player/shuffle?false" {
+		t.Fatalf("%v", got)
+	}
+	if !s.ModesAvailable() {
+		t.Fatal("the buttons must show until Spotify refuses")
+	}
+	status = 403 // a Development Mode app that may not set them
+	if o := s.CycleRepeat(ctx); o != ModesDenied {
+		t.Fatalf("403: %q", o)
+	}
+	if s.ModesAvailable() {
+		t.Fatal("the buttons must go away after a refusal")
+	}
+	if strings.Contains(logs.String(), "Same") {
+		t.Fatal("a title in the log")
 	}
 }

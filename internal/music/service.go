@@ -61,20 +61,21 @@ type Service struct {
 	stopIdle  chan struct{}
 	autoPlay  bool // play when the device is ready (the owner asked to continue)
 
-	cache    searchCache
-	results  []Track    // the last search, for "/play 2"; memory only
-	qmu      sync.Mutex // one read of the queue at a time; see QueueRows
-	qcache   queueCache
-	added    []Track // what "/add" put in the queue and has not played yet (memory only)
-	vol      int     // the last volume set from here (percent), -1 unknown
-	annc     Announcer
-	shuf     bool // what /shuffle set last (Spotify's state is not read back)
-	covers   *Covers
-	fetch    func(ctx context.Context, url string) ([]byte, error) // the safe picture fetcher (a fake in tests)
-	np       NowPlaying                                            // memory only
-	hasNP    bool
-	holdTil  time.Time // after a 429: no Web API call before this
-	lastTick time.Time
+	cache       searchCache
+	results     []Track    // the last search, for "/play 2"; memory only
+	modesDenied bool       // Spotify answered 403 to repeat or shuffle: the buttons are hidden
+	qmu         sync.Mutex // one read of the queue at a time; see QueueRows
+	qcache      queueCache
+	added       []Track // what "/add" put in the queue and has not played yet (memory only)
+	vol         int     // the last volume set from here (percent), -1 unknown
+	annc        Announcer
+	shuf        bool // what /shuffle set last (Spotify's state is not read back)
+	covers      *Covers
+	fetch       func(ctx context.Context, url string) ([]byte, error) // the safe picture fetcher (a fake in tests)
+	np          NowPlaying                                            // memory only
+	hasNP       bool
+	holdTil     time.Time // after a 429: no Web API call before this
+	lastTick    time.Time
 }
 
 // New makes the service; nothing runs until Connect.
@@ -190,6 +191,7 @@ func (s *Service) Close() {
 	s.deviceID = ""
 	s.results, s.added, s.hasNP, s.np = nil, nil, false, NowPlaying{} // nothing about songs is kept
 	s.qcache = queueCache{}
+	s.modesDenied = false
 	s.covers.Clear()
 	s.mu.Unlock()
 	if stop != nil {
@@ -450,7 +452,7 @@ type pageEvent struct {
 }
 
 // safeFields are the only fields of a page report that reach the log.
-var safeFields = []string{"ms", "ok", "err", "paused", "position", "duration", "has_track", "loading", "null", "message", "after_ms"}
+var safeFields = []string{"ms", "ok", "err", "paused", "position", "duration", "has_track", "loading", "shuffle", "repeat_mode", "null", "message", "after_ms"}
 
 func (s *Service) event(w http.ResponseWriter, r *http.Request) {
 	var e pageEvent
@@ -481,11 +483,13 @@ func (s *Service) event(w http.ResponseWriter, r *http.Request) {
 		dur, _ := e.Data["duration"].(float64)
 		uri, _ := e.Data["uri"].(string)
 		cover, _ := e.Data["cover"].(string)
+		shuf, _ := e.Data["shuffle"].(bool)
+		rep, _ := e.Data["repeat_mode"].(float64)
 		s.mu.Lock()
 		prev := s.np.URI
 		s.hasNP = hasTrack
 		s.np = NowPlaying{Title: title, Artist: artist, URI: uri, Cover: cover, Position: time.Duration(pos) * time.Millisecond,
-			Dur: time.Duration(dur) * time.Millisecond, Paused: paused, At: s.now()}
+			Dur: time.Duration(dur) * time.Millisecond, Paused: paused, At: s.now(), Shuffle: shuf, Repeat: RepeatFromSDK(int(rep))}
 		s.dropAdded(uri)
 		s.mu.Unlock()
 		if hasTrack && uri != "" && uri != prev {

@@ -150,6 +150,8 @@ const (
 	CmdMusicAnnounce
 	CmdMusicArtwork
 	CmdMusicClose
+	CmdMusicShuffle
+	CmdMusicRepeat
 	CmdCharacter
 	CmdLog
 	CmdConfigDir

@@ -229,30 +229,56 @@ func (s *Service) nowText() string {
 	return "Tunas siap, belum ada lagu. Cari lagu: /search <kata>."
 }
 
+// ModesAvailable says whether the repeat and shuffle buttons may show: they do until Spotify refuses.
+func (s *Service) ModesAvailable() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.modesDenied
+}
+
+// modeCall sets repeat or shuffle through the Web API (the SDK has no method for them). A 403 means
+// that Spotify does not give these two to this app: it is remembered and the buttons go away.
+func (s *Service) modeCall(ctx context.Context, path string, q url.Values) string {
+	status, _, err := s.call(ctx, http.MethodPut, path, q, nil)
+	if err == nil && status == http.StatusForbidden {
+		s.mu.Lock()
+		s.modesDenied = true
+		s.mu.Unlock()
+		return ModesDenied
+	}
+	return s.reply(status, err)
+}
+
+// ToggleShuffle turns shuffle on when the player has it off and the other way round; the state it
+// reads is the one the page reported, not a copy kept here.
+func (s *Service) ToggleShuffle(ctx context.Context) string {
+	np, _ := s.Now()
+	return s.shuffle(ctx, map[bool]int{true: 0, false: 1}[np.Shuffle])
+}
+
+// CycleRepeat moves repeat to the next mode: off, context, track, off.
+func (s *Service) CycleRepeat(ctx context.Context) string {
+	np, _ := s.Now()
+	return s.repeat(ctx, NextRepeat(np.Repeat))
+}
+
 func (s *Service) shuffle(ctx context.Context, n int) string {
 	id, ok := s.device()
 	if !ok {
 		return notConnected
 	}
 	on := n == 1
-	if n < 0 { // a toggle: the state of the page is not read; the owner is told what was set
-		s.mu.Lock()
-		s.shuf = !s.shuf
-		on = s.shuf
-		s.mu.Unlock()
-	} else {
-		s.mu.Lock()
-		s.shuf = on
-		s.mu.Unlock()
+	if n < 0 { // a toggle: the state is the one the page reported
+		np, _ := s.Now()
+		on = !np.Shuffle
 	}
-	status, _, err := s.call(ctx, http.MethodPut, "/me/player/shuffle", url.Values{"state": {fmt.Sprint(on)}, "device_id": {id}}, nil)
-	if m := s.reply(status, err); m != "" {
+	if m := s.modeCall(ctx, "/me/player/shuffle", url.Values{"state": {fmt.Sprint(on)}, "device_id": {id}}); m != "" {
 		return m
 	}
-	if on {
-		return "Acak: nyala."
-	}
-	return "Acak: mati."
+	s.mu.Lock()
+	s.shuf = on
+	s.mu.Unlock()
+	return ShuffleText(on) + "."
 }
 
 func (s *Service) repeat(ctx context.Context, mode string) string {
@@ -260,11 +286,10 @@ func (s *Service) repeat(ctx context.Context, mode string) string {
 	if !ok {
 		return notConnected
 	}
-	status, _, err := s.call(ctx, http.MethodPut, "/me/player/repeat", url.Values{"state": {mode}, "device_id": {id}}, nil)
-	if m := s.reply(status, err); m != "" {
+	if m := s.modeCall(ctx, "/me/player/repeat", url.Values{"state": {mode}, "device_id": {id}}); m != "" {
 		return m
 	}
-	return map[string]string{"off": "Ulangi: mati.", "track": "Ulangi: lagu ini.", "context": "Ulangi: daftar putar atau album."}[mode]
+	return map[string]string{RepeatOff: "Ulangi: mati.", RepeatTrack: "Ulangi: lagu ini.", RepeatContext: "Ulangi: daftar putar atau album."}[mode]
 }
 
 // QueueView is the text of /queue. The Web API queue is read when Spotify lets the app; when it

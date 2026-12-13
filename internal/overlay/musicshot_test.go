@@ -22,7 +22,7 @@ func TestMusicCardScreenshot(t *testing.T) {
 		cv := NewCanvas(int(float64(w)*s), int(float64(h)*s))
 		card := NewMusicCard()
 		card.Update(MusicSnap{Conn: music.ConnLine(music.Status{State: music.Memutar}), HasTrack: true, Title: "Judul lagu yang cukup panjang sampai harus dipotong di sini",
-			Artist: "Nama Artis", Pos: 41 * time.Second, Dur: 213 * time.Second, At: time.Unix(100, 0), Volume: 60,
+			Artist: "Nama Artis", Pos: 41 * time.Second, Dur: 213 * time.Second, At: time.Unix(100, 0), Volume: 60, Modes: true, Shuffle: true, Repeat: music.RepeatTrack,
 			Queue: []MusicRow{{"Lagu Berikut Satu", "Artis A", ""}, {"Dua", "B", ""}, {"Tiga", "C", ""}, {"Empat", "D", ""}, {"Lima", "E", ""}, {"Enam", "F", ""}, {"Tujuh", "G", ""}}})
 		card.Type([]rune("kopi senja"))
 		card.SetResults([]MusicRow{{"Kopi Senja", "Penyanyi", ""}, {"Senja di Kota", "Band", ""}, {"Kopi", "Lain", ""}}, "")

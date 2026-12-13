@@ -43,6 +43,9 @@ type MusicSnap struct {
 	Volume    int       // percent; -1 = not set from here
 	Queue     []MusicRow
 	QueueNote string // "Antrean Spotify tidak bisa dibaca..." when the queue is the local list
+	Shuffle   bool   // the real state of the player
+	Repeat    string // music.RepeatOff, RepeatContext or RepeatTrack
+	Modes     bool   // Spotify lets this app set them: the two buttons show
 }
 
 // Position is where the song is at now: it moves on only while it plays.
@@ -113,6 +116,8 @@ const (
 	MuConnect
 	MuDisconnect
 	MuVolume
+	MuShuffle
+	MuRepeat
 )
 
 // MuReq is one request.
@@ -311,6 +316,8 @@ type MuLayout struct {
 	Bar                  Rect
 	TimeL, TimeR         Rect
 	Prev, Toggle, Next   Rect
+	Shuffle, Repeat      Rect
+	ModeText             Rect // "Acak: nyala · Ulang: lagu", on the line of the queue label
 	VolIcon, VolBar      Rect
 	QueueLabel           Rect
 	QueueRows            [muQueue]Rect
@@ -345,13 +352,16 @@ func (c *MusicCard) Layout() MuLayout {
 	l.TimeL = Rect{X: tx, Y: y + 56, W: 50, H: 16}
 	l.TimeR = Rect{X: MuW - muPad - 50, Y: y + 56, W: 50, H: 16}
 	y += 72 + 8
-	l.Prev = Rect{X: muPad, Y: y, W: 36, H: 30}
-	l.Toggle = Rect{X: muPad + 42, Y: y, W: 36, H: 30}
-	l.Next = Rect{X: muPad + 84, Y: y, W: 36, H: 30}
-	l.VolIcon = Rect{X: muPad + 134, Y: y + 7, W: 18, H: 16}
-	l.VolBar = Rect{X: muPad + 160, Y: y + 11, W: MuW - muPad - (muPad + 160), H: 8}
+	l.Prev = Rect{X: muPad, Y: y, W: 32, H: 30}
+	l.Toggle = Rect{X: muPad + 34, Y: y, W: 32, H: 30}
+	l.Next = Rect{X: muPad + 68, Y: y, W: 32, H: 30}
+	l.Shuffle = Rect{X: muPad + 104, Y: y, W: 32, H: 30}
+	l.Repeat = Rect{X: muPad + 138, Y: y, W: 32, H: 30}
+	l.VolIcon = Rect{X: muPad + 180, Y: y + 7, W: 18, H: 16}
+	l.VolBar = Rect{X: muPad + 206, Y: y + 11, W: MuW - muPad - (muPad + 206), H: 8}
 	y += 38
 	l.QueueLabel = Rect{X: muPad, Y: y, W: inner, H: LineHeight}
+	l.ModeText = Rect{X: MuW - muPad - 200, Y: y, W: 200, H: LineHeight}
 	y += 22
 	for i := range l.QueueRows {
 		l.QueueRows[i] = Rect{X: muPad, Y: y + float64(i)*muQueueH, W: inner, H: muQueueH}
@@ -400,6 +410,10 @@ func (c *MusicCard) hit(x, y float64) muHit {
 		return muHit{Req: MuReq{Kind: MuToggle}}
 	case l.Next.Contains(x, y):
 		return muHit{Req: MuReq{Kind: MuNext}}
+	case c.Snap.Modes && l.Shuffle.Contains(x, y):
+		return muHit{Req: MuReq{Kind: MuShuffle}}
+	case c.Snap.Modes && l.Repeat.Contains(x, y):
+		return muHit{Req: MuReq{Kind: MuRepeat}}
 	case l.VolBar.Contains(x, y) || (Rect{X: l.VolBar.X - 4, Y: l.VolBar.Y - 8, W: l.VolBar.W + 8, H: l.VolBar.H + 16}).Contains(x, y):
 		return muHit{Req: MuReq{Kind: MuVolume, Pct: l.VolumeAt(x)}, Drag: true}
 	}
@@ -496,7 +510,7 @@ func (c *MusicCard) Dragging() bool { return c.dragVol }
 func MusicCardStrings() []string {
 	out := []string{"Cari lagu", "Ketik judul lalu Enter", "Tidak ada hasil.", "Mencari…", "Antrean", "Antrean kosong", "Masuk ke Spotify",
 		"Connect", "Disconnect", "Putuskan", "Sambungkan", "Belum ada lagu yang diputar", "dan 99 lagi", "0:00", "9:59",
-		"Antrean Spotify tidak bisa dibaca; ini hanya lagu yang kamu tambahkan lewat Tunas.", "Tambah ke antrean", "Volume"}
+		"Antrean Spotify tidak bisa dibaca; ini hanya lagu yang kamu tambahkan lewat Tunas.", "Tambah ke antrean", "Volume", music.RepeatText(music.RepeatOff), music.RepeatText(music.RepeatContext), music.RepeatText(music.RepeatTrack), music.ShuffleText(true), music.ShuffleText(false), " · "}
 	out = append(out, music.QueueNote)
 	for _, code := range []string{music.ErrNoPremium, music.ErrNoWidevine, music.ErrAuth, music.ErrConnectHang, music.ErrNetwork,
 		music.ErrPlayback, music.ErrHost, music.ErrPort, music.ErrQuota, music.ErrNoDevice, "lain"} {

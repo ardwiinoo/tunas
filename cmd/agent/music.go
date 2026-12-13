@@ -96,10 +96,11 @@ func (m *musicControl) Slash(ctx context.Context, name, args string) string {
 // Snapshot is what the card shows of the player, from memory.
 func (m *musicControl) Snapshot() overlay.MusicSnap {
 	st := m.s.Status()
-	snap := overlay.MusicSnap{Conn: music.ConnLine(st), Volume: m.s.Volume()}
+	snap := overlay.MusicSnap{Conn: music.ConnLine(st), Volume: m.s.Volume(), Modes: m.s.ModesAvailable()}
 	if np, ok := m.s.Now(); ok {
 		snap.HasTrack, snap.Paused, snap.Title, snap.Artist, snap.CoverURL = true, np.Paused, np.Title, np.Artist, np.Cover
 		snap.Pos, snap.Dur, snap.At = np.Position, np.Dur, np.At
+		snap.Shuffle, snap.Repeat = np.Shuffle, np.Repeat
 	}
 	return snap
 }
@@ -178,6 +179,10 @@ func (m *musicControl) Do(cmd int) {
 		m.s.Next()
 	case overlay.CmdMusicPrev:
 		m.s.Previous()
+	case overlay.CmdMusicShuffle:
+		go m.s.ToggleShuffle(context.Background()) // a call to the Web API: not on the UI thread
+	case overlay.CmdMusicRepeat:
+		go m.s.CycleRepeat(context.Background())
 	case overlay.CmdMusicWindow:
 		on := !m.s.Status().WindowOn
 		go m.s.Show(on)

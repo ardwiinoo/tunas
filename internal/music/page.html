@@ -56,7 +56,7 @@ window.onSpotifyWebPlaybackSDKReady = () => {
     const cur = s && s.track_window.current_track;
     report("state", s ? {paused: s.paused, position: s.position, duration: s.duration, has_track: !!cur, loading: s.loading,
       title: cur ? cur.name : "", artist: cur && cur.artists.length ? cur.artists[0].name : "",
-      uri: cur ? cur.uri : "", cover: cur ? smallCover(cur.album && cur.album.images) : ""} : {null: true});
+      shuffle: !!s.shuffle, repeat_mode: s.repeat_mode | 0, uri: cur ? cur.uri : "", cover: cur ? smallCover(cur.album && cur.album.images) : ""} : {null: true});
   });
   const tConnect = performance.now();
   let done = false;

@@ -567,3 +567,96 @@ func TestBusyRowIgnoresASecondRequestUntilTheAnswer(t *testing.T) {
 		t.Fatal("busy after the answer")
 	}
 }
+
+// ---- 22f: repeat and shuffle on the card ----
+
+func TestRepeatAndShuffleButtonsActOnReleaseAndHideWhenSpotifyRefuses(t *testing.T) {
+	for _, s := range muScales {
+		c := NewMusicCard()
+		snap := MusicSnap{Conn: music.ConnLine(music.Status{State: music.Siap}), Volume: 50, Modes: true}
+		c.Update(snap)
+		l := c.Layout()
+		for name, tc := range map[string]struct {
+			r    Rect
+			want MuReqKind
+		}{"shuffle": {l.Shuffle, MuShuffle}, "repeat": {l.Repeat, MuRepeat}} {
+			x, y := centre(tc.r)
+			px, py := c.PointerAt((x+muMargin)*s, (y+muMargin)*s, s)
+			if r := c.Click(px, py); r.Kind != MuNone {
+				t.Errorf("scale %v: %s acted on the press", s, name)
+			}
+			if r := c.ClickUp(px, py); r.Kind != tc.want {
+				t.Errorf("scale %v: %s gave %+v", s, name, r)
+			}
+		}
+		snap.Modes = false // Spotify said no: nothing is there to click
+		c.Update(snap)
+		x, y := centre(l.Repeat)
+		c.Click(x, y)
+		if r := c.ClickUp(x, y); r.Kind != MuNone {
+			t.Errorf("scale %v: a hidden button acted: %+v", s, r)
+		}
+	}
+}
+
+func TestModeButtonsDoNotOverlapTheirNeighbours(t *testing.T) {
+	l := NewMusicCard().Layout()
+	rs := []Rect{l.Prev, l.Toggle, l.Next, l.Shuffle, l.Repeat, l.VolIcon, l.VolBar}
+	for i := range rs {
+		for j := i + 1; j < len(rs); j++ {
+			a, b := rs[i], rs[j]
+			if a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H {
+				t.Errorf("controls %d and %d overlap: %+v %+v", i, j, a, b)
+			}
+		}
+	}
+	if l.VolBar.W < 60 {
+		t.Errorf("the volume bar is only %v wide", l.VolBar.W)
+	}
+	if l.ModeText.X+l.ModeText.W > MuW {
+		t.Error("the mode words leave the card")
+	}
+}
+
+// the three repeat modes and the two shuffle states are different pictures at every scale, and every
+// picture draws something
+func TestRepeatAndShuffleIconsDifferAtEveryScale(t *testing.T) {
+	for _, s := range muScales {
+		size := int(32 * s)
+		pic := func(draw func(c *Canvas, x, y, w, h float32)) string {
+			c := NewCanvas(size, size)
+			draw(c, 0, 0, float32(size), float32(size))
+			ink := 0
+			for _, p := range c.Img.Pix {
+				if p != 0 {
+					ink++
+				}
+			}
+			if ink == 0 {
+				t.Fatalf("scale %v: an icon drew nothing", s)
+			}
+			return string(c.Img.Pix)
+		}
+		seen := map[string]string{}
+		for _, m := range []string{music.RepeatOff, music.RepeatContext, music.RepeatTrack} {
+			m := m
+			p := pic(func(c *Canvas, x, y, w, h float32) { iconRepeat(c, x, y, w, h, s, m) })
+			if other, dup := seen[p]; dup {
+				t.Errorf("scale %v: repeat %q looks like %q", s, m, other)
+			}
+			seen[p] = m
+		}
+		on := pic(func(c *Canvas, x, y, w, h float32) { iconShuffle(c, x, y, w, h, s, modeColour(true)) })
+		off := pic(func(c *Canvas, x, y, w, h float32) { iconShuffle(c, x, y, w, h, s, modeColour(false)) })
+		if on == off {
+			t.Errorf("scale %v: shuffle on and off look the same", s)
+		}
+	}
+}
+
+func TestModeWordsAreFourDifferentTexts(t *testing.T) {
+	words := map[string]bool{music.RepeatText(music.RepeatOff): true, music.RepeatText(music.RepeatContext): true, music.RepeatText(music.RepeatTrack): true}
+	if len(words) != 3 || music.ShuffleText(true) == music.ShuffleText(false) {
+		t.Fatalf("%v", words)
+	}
+}

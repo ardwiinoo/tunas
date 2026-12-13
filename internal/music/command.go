@@ -172,6 +172,8 @@ type NowPlaying struct {
 	Position, Dur time.Duration
 	Paused        bool
 	At            time.Time // when Position was reported
+	Shuffle       bool      // the real state of the player, from the page (never a guess)
+	Repeat        string    // RepeatOff, RepeatContext or RepeatTrack, from the page
 }
 
 // Format is "Judul - Artis  [=====-----] 1:23/3:45" and "(jeda)" while paused.
@@ -221,3 +223,55 @@ func StatusCode(status int) string {
 func wokeUp(last, now time.Time, every time.Duration) bool {
 	return !last.IsZero() && now.Sub(last) > 3*every
 }
+
+// The repeat modes of Spotify, as the Web API names them.
+const (
+	RepeatOff     = "off"
+	RepeatContext = "context"
+	RepeatTrack   = "track"
+)
+
+// NextRepeat is the mode after a press of the repeat button: off, then the playlist or album, then the
+// song, then off again.
+func NextRepeat(cur string) string {
+	switch cur {
+	case RepeatOff, "":
+		return RepeatContext
+	case RepeatContext:
+		return RepeatTrack
+	}
+	return RepeatOff
+}
+
+// RepeatFromSDK turns repeat_mode of the Web Playback SDK (0 off, 1 context, 2 track) into a mode.
+func RepeatFromSDK(n int) string {
+	switch n {
+	case 1:
+		return RepeatContext
+	case 2:
+		return RepeatTrack
+	}
+	return RepeatOff
+}
+
+// RepeatText and ShuffleText are the short words of the card and of the answers of /repeat and /shuffle.
+func RepeatText(mode string) string {
+	switch mode {
+	case RepeatContext:
+		return "Ulang: daftar"
+	case RepeatTrack:
+		return "Ulang: lagu"
+	}
+	return "Ulang: mati"
+}
+
+// ShuffleText says the state of shuffle in two words.
+func ShuffleText(on bool) string {
+	if on {
+		return "Acak: nyala"
+	}
+	return "Acak: mati"
+}
+
+// ModesDenied is what the owner reads when Spotify does not let this app set repeat or shuffle.
+const ModesDenied = "Spotify tidak mengizinkan aplikasi ini mengatur ulang dan acak (batasan Mode Pengembangan). Atur dari aplikasi Spotify di ponsel; tombolnya disembunyikan di sini."
