@@ -35,6 +35,13 @@ type Agent struct {
 	Battery               AgentBattery        `yaml:"battery"`
 	Jokes                 AgentJokes          `yaml:"jokes"`
 	Privacy               AgentPrivacy        `yaml:"privacy"`
+	Spotify               AgentSpotify        `yaml:"spotify"`
+}
+
+// AgentSpotify is the local Spotify setting (Fase 22). The Client ID is not a secret, but it
+// lives in the local config and not in the code or git.
+type AgentSpotify struct {
+	ClientID string `yaml:"client_id"`
 }
 
 // AgentAmbient limits the bubbles nobody asked for (Fase 12a): a daily budget,
