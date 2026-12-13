@@ -7,32 +7,86 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/ardwiinoo/tunas/internal/agent"
 	"github.com/ardwiinoo/tunas/internal/config"
 	"github.com/ardwiinoo/tunas/internal/music"
 	"github.com/ardwiinoo/tunas/internal/overlay"
 	"github.com/ardwiinoo/tunas/internal/secret"
 )
 
-// musicControl gives the Spotify player to the tray menu (Fase 22). It exists only when
-// spotify.client_id is set in the local config; otherwise there is no Musik menu.
-type musicControl struct{ s *music.Service }
+// musicControl gives the Spotify player to the tray menu, the chat box and the now-playing card
+// (Fase 22). It exists only when spotify.client_id is set in the local config; otherwise there is
+// no Musik menu.
+type musicControl struct {
+	s   *music.Service
+	ov  *overlay.Overlay
+	a   *agent.Agent
+	cfg config.AgentMusic
+}
 
-func newMusic(cfg config.AgentSpotify, say func(string), log *slog.Logger) (*music.Service, overlay.MusicControl) {
+func newMusic(cfg *config.Agent, a *agent.Agent, ov *overlay.Overlay, log *slog.Logger) (*music.Service, overlay.MusicControl) {
 	st := secret.Store{Path: filepath.Join(appDir("APPDATA", os.UserConfigDir), "spotify.bin"), P: secret.Default()}
-	svc := music.New(music.Config{ClientID: cfg.ClientID, IdleClose: time.Duration(cfg.IdleCloseMin) * time.Minute}, music.NewAuth(cfg.ClientID, st), log)
-	svc.Notify = say
+	svc := music.New(music.Config{ClientID: cfg.Spotify.ClientID, IdleClose: time.Duration(cfg.Spotify.IdleCloseMin) * time.Minute}, music.NewAuth(cfg.Spotify.ClientID, st), log)
+	svc.Notify = func(t string) { ov.Say(t, 9*time.Second) }
 	musicStatus = func(ctx context.Context) string { return svc.StatusLine(ctx) }
-	return svc, musicControl{svc}
+	m := &musicControl{s: svc, ov: ov, a: a, cfg: cfg.Music}
+	svc.OnTrack = m.onTrack
+	return svc, m
 }
 
 // musicStatus is the line the Spotify player adds to /status; nil when there is no player.
 var musicStatus func(context.Context) string
 
-func (m musicControl) Playing() bool { return m.s.Playing() }
+// pref is a tray switch: the owner's choice when there is one, else the setting of config.yaml.
+func (m *musicControl) pref(name string, def bool) bool {
+	switch m.a.MusicPref(name) {
+	case "on":
+		return true
+	case "off":
+		return false
+	}
+	return def
+}
 
-func (m musicControl) Slash(ctx context.Context, args string) string { return m.s.Command(ctx, args) }
+func (m *musicControl) announceOn() bool { return m.pref("announce", m.cfg.Announce == "auto") }
+func (m *musicControl) artworkOn() bool  { return m.pref("artwork", m.cfg.Artwork) }
 
-func (m musicControl) Menu() overlay.MusicMenu {
+// onTrack is the automatic card, one second after the song changed. It is skipped during
+// do-not-disturb, a focus session, a full-screen application (and, in the overlay, when another
+// bubble is up). Nothing about the song is logged.
+func (m *musicControl) onTrack(np music.NowPlaying) {
+	mode := "off"
+	if m.announceOn() {
+		mode = "auto"
+	}
+	now := time.Now()
+	reason := m.a.DNDReason(now)
+	dnd := reason != "" && reason != "windows"
+	full := reason == "windows"
+	if !music.MayAnnounce(mode, dnd, m.a.FocusRunning(now), full, false) {
+		return
+	}
+	m.card(np, false)
+}
+
+// card gets the cover (it is not waited for beyond 800 ms) and gives the card to the overlay.
+func (m *musicControl) card(np music.NowPlaying, force bool) {
+	var cover []byte
+	if m.artworkOn() && np.Cover != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+		cover, _ = m.s.Cover(ctx, np.Cover)
+		cancel()
+	}
+	m.ov.ShowNowPlaying(np.Title, np.Artist, cover, m.cfg.NPSeconds, force)
+}
+
+func (m *musicControl) Playing() bool { return m.s.Playing() }
+
+func (m *musicControl) Slash(ctx context.Context, name, args string) string {
+	return m.s.Slash(ctx, name, args)
+}
+
+func (m *musicControl) Menu() overlay.MusicMenu {
 	st := m.s.Status()
 	label := map[music.State]string{music.Mati: "Musik: mati", music.Mulai: "Musik: menyambung…", music.Siap: "Musik: siap",
 		music.Memutar: "Musik: memutar", music.Jeda: "Musik: jeda", music.Galat: "Musik: bermasalah"}[st.State]
@@ -43,10 +97,15 @@ func (m musicControl) Menu() overlay.MusicMenu {
 		label += " · Spotify: " + itoa(st.APICalls) + " panggilan/jam"
 	}
 	ready := st.State == music.Siap || st.State == music.Memutar || st.State == music.Jeda
-	return overlay.MusicMenu{Show: true, Status: label, Running: st.State != music.Mati, Ready: ready, NeedLogin: st.NeedLogin, WindowOn: st.WindowOn}
+	conn := music.ConnLine(st).String()
+	if st.APICalls > 0 {
+		conn += " · " + itoa(st.APICalls) + " panggilan/jam"
+	}
+	return overlay.MusicMenu{Show: true, Status: label, Conn: conn, Running: st.State != music.Mati, Ready: ready, NeedLogin: st.NeedLogin,
+		WindowOn: st.WindowOn, Announce: m.announceOn(), Artwork: m.artworkOn()}
 }
 
-func (m musicControl) Do(cmd int) {
+func (m *musicControl) Do(cmd int) {
 	switch cmd {
 	case overlay.CmdMusicConnect:
 		go func() { // closing the old window takes a moment: not on the UI thread
@@ -66,7 +125,31 @@ func (m musicControl) Do(cmd int) {
 		go m.s.Show(on)
 	case overlay.CmdMusicClose:
 		go m.s.Close()
+	case overlay.CmdMusicNow:
+		if np, ok := m.s.Now(); ok {
+			go m.card(np, true)
+		} else {
+			m.ov.Say("Belum ada lagu yang diputar.", 5*time.Second)
+		}
+	case overlay.CmdMusicPanel:
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			m.ov.Say(m.s.Panel(ctx), 15*time.Second)
+		}()
+	case overlay.CmdMusicAnnounce:
+		m.toggle("announce", m.announceOn())
+	case overlay.CmdMusicArtwork:
+		m.toggle("artwork", m.artworkOn())
 	}
+}
+
+func (m *musicControl) toggle(name string, on bool) {
+	v := "on"
+	if on {
+		v = "off"
+	}
+	m.a.SetMusicPref(name, v)
 }
 
 func itoa(n int) string {

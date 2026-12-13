@@ -813,3 +813,30 @@ func TestSampleFallsBackToADefaultSentence(t *testing.T) {
 		t.Fatalf("mix picked %+v", r)
 	}
 }
+
+// The cover of a song may come only from the hosts of the allow-list (Fase 22d): a host that is not
+// on it is refused before any connection, and so is a redirect to one.
+func TestFetcherAllowList(t *testing.T) {
+	ps := newPictureServer(t, serve("image/png", pngOf(5, 5)))
+	f := ps.fetcherFor(ps.addr())
+	f.AllowHost = func(h string) bool { return h == "i.scdn.co" }
+	if _, err := f.Fetch(context.Background(), ps.URL+"/p"); err == nil {
+		t.Fatal("a host outside the list was fetched")
+	}
+	if ps.hits != 0 {
+		t.Fatalf("the server was reached %d times", ps.hits)
+	}
+	f.AllowHost = func(h string) bool { return h == "127.0.0.1" }
+	if _, err := f.Fetch(context.Background(), ps.URL+"/p"); err != nil {
+		t.Fatalf("a host on the list: %v", err)
+	}
+	// a redirect to a host outside the list stops
+	red := newPictureServer(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://evil.example/x.png", http.StatusFound)
+	})
+	g := red.fetcherFor(red.addr())
+	g.AllowHost = func(h string) bool { return h == "127.0.0.1" }
+	if _, err := g.Fetch(context.Background(), red.URL+"/p"); err == nil {
+		t.Fatal("a redirect off the list was followed")
+	}
+}

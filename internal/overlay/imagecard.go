@@ -39,6 +39,12 @@ type ImageCard struct {
 	Pix   *image.RGBA // device pixels, corners already transparent
 	Scale float64     // device scale it was made for
 	Until time.Time
+	// The now-playing card (Fase 22d) moves its line: Update redraws the card for the time now,
+	// Moving says that it is moving (so that it is drawn often only then), Frame is the pause
+	// between two drawings while it moves. All three are nil/zero for a joke picture.
+	Update func(now time.Time)
+	Moving func(now time.Time) bool
+	Frame  time.Duration
 }
 
 // Size is the card's size in logical px.
@@ -200,7 +206,7 @@ func DrawImageCard(cv *Canvas, c *ImageCard, s float64) {
 // Release lets go of the picture's memory.
 func (c *ImageCard) Release() {
 	if c != nil {
-		c.Pix = nil
+		c.Pix, c.Update, c.Moving = nil, nil, nil
 	}
 }
 
@@ -233,6 +239,17 @@ func (j *JokeImage) Offer(data []byte, s float64, now time.Time, busy bool, bubb
 	}
 	if showFor <= 0 {
 		showFor = ImageShowFor
+	}
+	c.Until = now.Add(showFor)
+	j.card, j.hold = c, NewHoverPause(c.Until)
+	return true
+}
+
+// OfferCard is Offer for a card that is already made (the now-playing card): it is taken unless
+// a picture is up or the character is busy, and ends after showFor.
+func (j *JokeImage) OfferCard(c *ImageCard, now time.Time, busy bool, showFor time.Duration) bool {
+	if j.card != nil || busy || c == nil {
+		return false
 	}
 	c.Until = now.Add(showFor)
 	j.card, j.hold = c, NewHoverPause(c.Until)
