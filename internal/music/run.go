@@ -399,6 +399,18 @@ func (s *Service) Remove(n int) string {
 	return fmt.Sprintf("Dihapus. /undo dalam %d detik untuk mengembalikannya.", int(UndoFor/time.Second))
 }
 
+// RemoveRow removes the song the card shows at row i (from 0). The card may be a moment behind the queue, so the
+// song is found by its URI when the row moved; a click never removes another song.
+func (s *Service) RemoveRow(i int, uri string) string {
+	if _, err := s.tq.RemoveURI(i, uri, s.now()); err != nil {
+		if err == ErrHandedOff {
+			return "Lagu itu sudah diserahkan ke Spotify dan tidak bisa dihapus lagi."
+		}
+		return "Antrean sudah berubah. Coba lagi."
+	}
+	return "Dihapus. /undo dalam 5 detik untuk mengembalikannya."
+}
+
 // Clear empties the queue of Tunas in two steps: the first call asks, the second within 15 s does it.
 func (s *Service) Clear(confirm bool) string {
 	n := s.tq.Len()

@@ -1,6 +1,7 @@
 package music
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -151,7 +152,9 @@ func (h *edgeHost) Stop() {
 
 func killProfile(dir string) {
 	script := `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:TUNAS_MUSIC_DIR) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`
-	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second) // a slow WMI must not hold the caller
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
 	cmd.Env = append(os.Environ(), "TUNAS_MUSIC_DIR="+dir)
 	_ = cmd.Run()
 }

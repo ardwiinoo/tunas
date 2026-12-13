@@ -142,8 +142,8 @@ func (m *musicControl) QueueRows(ctx context.Context) ([]overlay.MusicRow, strin
 	return out, note, true
 }
 
-func (m *musicControl) RemoveRow(i int) string {
-	if msg := m.s.Remove(i + 1); !strings.HasPrefix(msg, "Dihapus") {
+func (m *musicControl) RemoveRow(i int, uri string) string {
+	if msg := m.s.RemoveRow(i, uri); !strings.HasPrefix(msg, "Dihapus") {
 		return msg
 	}
 	return ""

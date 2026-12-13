@@ -130,7 +130,7 @@ func (a realAudio) Read(pids map[uint32]bool) ([]AudioSession, error) {
 		if !pids[pid] { // a session of another program is not even opened
 			return nil
 		}
-		s := AudioSession{PID: pid}
+		s := AudioSession{PID: pid, Volume: 1} // a volume that cannot be read is not "low"
 		if m, err := ctl.query(&iidIAudioMeter); err == nil {
 			m.call(3, uintptr(unsafe.Pointer(&s.Peak)))
 			m.release()

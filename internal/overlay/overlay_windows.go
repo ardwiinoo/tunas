@@ -250,6 +250,7 @@ type Overlay struct {
 	muCh         chan muResult   // finished requests of the music card
 	mcCover      *ImageCard      // its cover picture
 	mcCoverURL   string          // the address that picture is for (never logged)
+	mcTitle      string          // the song the queue was read for (memory only)
 	mcQueue      []MusicRow      // the queue shown on it
 	mcNote       string
 	mcSig        string // what was drawn last (a change draws it again)

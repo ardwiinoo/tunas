@@ -29,6 +29,7 @@ var (
 type QItem struct {
 	Track
 	Handed bool // already given to Spotify: it cannot be removed any more
+	age    int  // how many song changes it has seen since it was handed
 }
 
 type undoRec struct {
@@ -174,17 +175,64 @@ func (q *TunasQueue) Reset() {
 	q.mu.Unlock()
 }
 
-// Played drops the first handed song with this URI from the front: it is the song that plays now.
-func (q *TunasQueue) Played(uri string) bool {
+// Unhand takes the lock back from the first handed song with this URI: the call to Spotify did not succeed.
+func (q *TunasQueue) Unhand(uri string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for i := range q.items {
+		if q.items[i].Handed && q.items[i].URI == uri {
+			q.items[i].Handed, q.items[i].age = false, 0
+			return
+		}
+	}
+}
+
+// RemoveURI removes song i when it is that URI; when the list moved since the caller looked, it removes the
+// first song of Tunas with that URI that is not handed instead (so that a click on a stale row never
+// removes another song). ok is false when there is no such song.
+func (q *TunasQueue) RemoveURI(i int, uri string, now time.Time) (QItem, error) {
+	q.mu.Lock()
+	idx := -1
+	if i >= 0 && i < len(q.items) && q.items[i].URI == uri {
+		idx = i
+	} else {
+		for j, it := range q.items {
+			if it.URI == uri && !it.Handed {
+				idx = j
+				break
+			}
+		}
+	}
+	q.mu.Unlock()
+	if idx < 0 {
+		return QItem{}, ErrOutOfRange
+	}
+	return q.Remove(idx, now)
+}
+
+// Advance is called when the song that plays changes to uri (not on every state event). The handed song that
+// has started leaves the queue. A handed song that did not start (Spotify played something else, a skip, a
+// relinked track) is dropped after it has seen two song changes, so that it cannot block the queue for ever.
+func (q *TunasQueue) Advance(uri string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for i, it := range q.items {
 		if it.Handed && it.URI == uri {
 			q.items = append(q.items[:i:i], q.items[i+1:]...)
-			return true
+			return
 		}
 	}
-	return false
+	keep := q.items[:0:0]
+	for _, it := range q.items {
+		if it.Handed {
+			it.age++
+			if it.age >= 2 {
+				continue
+			}
+		}
+		keep = append(keep, it)
+	}
+	q.items = keep
 }
 
 // HandoffDue says that the next song of the queue goes to Spotify now: the song that plays has

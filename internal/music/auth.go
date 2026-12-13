@@ -68,6 +68,7 @@ type auth struct {
 	now         func() time.Time
 	endpoint    string // token endpoint
 
+	refreshMu sync.Mutex // one refresh at a time: a second caller uses the token the first one got
 	mu        sync.Mutex
 	tok       tokens
 	verifier  string
@@ -91,7 +92,10 @@ func (a *auth) load() bool {
 }
 
 func (a *auth) save() error {
-	b, err := json.Marshal(a.tok)
+	a.mu.Lock()
+	t := a.tok
+	a.mu.Unlock()
+	b, err := json.Marshal(t)
 	if err != nil {
 		return err
 	}
@@ -113,6 +117,13 @@ func (a *auth) loginURL() (string, error) {
 		"state": {st}, "scope": {strings.Join(scopes, " ")}, "code_challenge_method": {"S256"}, "code_challenge": {c},
 	}
 	return authURL + "?" + q.Encode(), nil
+}
+
+// pending says that a login is waiting and this is its state.
+func (a *auth) pending(state string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.state != "" && state == a.state
 }
 
 // finish handles the callback: it checks the state and trades the code for tokens.
@@ -174,6 +185,17 @@ func (a *auth) post(ctx context.Context, form url.Values) (tokens, error) {
 func (a *auth) Token(ctx context.Context) (string, error) {
 	a.mu.Lock()
 	t := a.tok
+	a.mu.Unlock()
+	if t.Access != "" && a.now().Add(time.Minute).Before(t.Expires) {
+		return t.Access, nil
+	}
+	if t.Refresh == "" {
+		return "", ErrReauth
+	}
+	a.refreshMu.Lock()
+	defer a.refreshMu.Unlock()
+	a.mu.Lock() // another caller may have refreshed while this one waited: use that token, do not spend the refresh token twice
+	t = a.tok
 	a.mu.Unlock()
 	if t.Access != "" && a.now().Add(time.Minute).Before(t.Expires) {
 		return t.Access, nil

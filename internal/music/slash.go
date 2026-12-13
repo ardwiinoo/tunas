@@ -16,6 +16,7 @@ import (
 var SlashNames = []string{
 	"musik", "music", "play", "search", "add", "queue", "np", "nowplaying", "pause", "resume",
 	"skip", "next", "prev", "previous", "volume", "shuffle", "repeat", "connect", "disconnect",
+	"remove", "clear", "undo",
 }
 
 // IsSlash reports whether name (lower case) is a command of the player.
@@ -120,13 +121,13 @@ func ParseSlash(name, args string) Cmd {
 		return Cmd{Kind: KAdd, Text: args}
 	case "queue":
 		return Cmd{Kind: KQueueView}
-	case "remove", "hapus":
+	case "remove":
 		n, err := strconv.Atoi(strings.TrimSpace(args))
 		if err != nil || n < 1 {
 			return usage("Pakai: /remove <nomor>, nomor dari /queue.")
 		}
 		return Cmd{Kind: KRemove, N: n}
-	case "clear", "kosongkan":
+	case "clear":
 		switch strings.ToLower(strings.TrimSpace(args)) {
 		case "":
 			return Cmd{Kind: KClear}
@@ -134,7 +135,7 @@ func ParseSlash(name, args string) Cmd {
 			return Cmd{Kind: KClear, N: 1}
 		}
 		return usage("Pakai: /clear, lalu /clear ya untuk mengonfirmasi.")
-	case "undo", "urungkan":
+	case "undo":
 		return Cmd{Kind: KUndo}
 	case "np", "nowplaying":
 		return Cmd{Kind: KNow}

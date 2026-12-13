@@ -142,7 +142,11 @@ func (o *Overlay) musicRequest(r MuReq, now time.Time) {
 	case MuReclaim:
 		m.Do(CmdMusicReclaim)
 	case MuRemove:
-		if msg := m.RemoveRow(r.Pct); msg != "" {
+		uri := ""
+		if r.Pct >= 0 && r.Pct < len(o.mcQueue) {
+			uri = o.mcQueue[r.Pct].URI
+		}
+		if msg := m.RemoveRow(r.Pct, uri); msg != "" {
 			o.mc.Say(msg)
 		} else {
 			if r.Pct < len(o.mcQueue) { // the row goes at once; the list is read again behind it
@@ -235,6 +239,7 @@ func (o *Overlay) tickMusic(now time.Time) {
 				return muResult{kind: muResCover, url: url, cover: m.Cover(ctx, url)}
 			})
 		}
+		o.mcTitle = snap.Title
 		o.musicQueue() // the song changed: the queue moved on
 	} else if now.Sub(o.mcQueueAt) > muQueueEach {
 		o.musicQueue()

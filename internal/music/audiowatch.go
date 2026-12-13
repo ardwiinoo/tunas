@@ -45,6 +45,7 @@ type AudioWatch struct {
 	state    AudioState
 	silentAt time.Time // when the peak was first seen at zero
 	lastFix  time.Time
+	triedA   bool // the session of the player was set right once in this silence
 	triedB   bool
 	said     bool
 	failed   bool // the repairs are used up: the card offers "Sambungkan ulang"
@@ -67,7 +68,7 @@ func (w *AudioWatch) GaveUp() bool {
 // Reset forgets the episode (the host was closed or started again).
 func (w *AudioWatch) Reset() {
 	w.mu.Lock()
-	w.state, w.silentAt, w.triedB, w.said, w.failed = AudioUnknown, time.Time{}, false, false, false
+	w.state, w.silentAt, w.triedA, w.triedB, w.said, w.failed = AudioUnknown, time.Time{}, false, false, false, false
 	w.mu.Unlock()
 }
 
@@ -102,7 +103,7 @@ func (w *AudioWatch) decide(now time.Time, peak float32, low bool, pids map[uint
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if peak > 0 {
-		w.state, w.silentAt, w.triedB, w.said, w.failed = AudioOut, time.Time{}, false, false, false
+		w.state, w.silentAt, w.triedA, w.triedB, w.said, w.failed = AudioOut, time.Time{}, false, false, false, false
 		return nil
 	}
 	if w.silentAt.IsZero() {
@@ -116,8 +117,8 @@ func (w *AudioWatch) decide(now time.Time, peak float32, low bool, pids map[uint
 		return nil // at most one repair a minute
 	}
 	switch {
-	case low: // a. the session of the player is muted or quiet: set it right, only for the player
-		w.lastFix = now
+	case low && !w.triedA: // a. the session of the player is muted or quiet: set it right, once, only for the player
+		w.lastFix, w.triedA = now, true
 		sess := w.Sess
 		todo = append(todo, func() {
 			if n, err := sess.Repair(pids); err == nil && n > 0 && act.Log != nil {

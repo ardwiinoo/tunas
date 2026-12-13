@@ -185,9 +185,13 @@ func (s *Service) serve() error {
 
 func (s *Service) startHost(show bool) {
 	s.mu.Lock()
-	if s.host != nil {
-		s.host.Stop()
+	old := s.host
+	s.host = nil
+	s.mu.Unlock()
+	if old != nil {
+		old.Stop() // a slow stop (it looks for the processes of the profile) must not hold the lock the card reads
 	}
+	s.mu.Lock()
 	h := s.mk()
 	if g, ok := h.(interface{ SetHideLog(func()) }); ok {
 		g.SetHideLog(func() { s.log.Info("host window hidden") }) // no title, nothing about the window
@@ -211,10 +215,13 @@ func (s *Service) Close() {
 	s.deviceID = ""
 	s.results, s.hasNP, s.np = nil, false, NowPlaying{} // nothing about songs is kept
 	s.tq.Reset()
-	s.qcache = queueCache{}
 	s.modesDenied = false
+	s.cache = searchCache{} // results hold titles: nothing about songs is kept
 	s.covers.Clear()
 	s.mu.Unlock()
+	s.qmu.Lock()
+	s.qcache = queueCache{} // after the lock of the state: a read in flight cannot put its rows back
+	s.qmu.Unlock()
 	if stop != nil {
 		close(stop)
 	}
@@ -475,7 +482,7 @@ func (s *Service) handler() http.Handler {
 			h(w, r)
 		}
 	}
-	mux.HandleFunc("/login", guard(false, true, s.login))
+	mux.HandleFunc("/login", guard(true, true, s.login))
 	mux.HandleFunc("/callback", guard(false, true, s.callback))
 	mux.HandleFunc("/player", guard(false, true, s.page))
 	mux.HandleFunc("/token", guard(true, true, s.token))
@@ -495,6 +502,10 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	if !s.auth.pending(q.Get("state")) { // no login is waiting for this: another page cannot mark the player as logged out
+		http.Error(w, "Login tidak sedang berjalan.", 400)
+		return
+	}
 	if e := q.Get("error"); e != "" {
 		s.log.Warn("music login refused", "error", e)
 		s.setState(Galat, ErrAuth)
@@ -582,9 +593,9 @@ func (s *Service) event(w http.ResponseWriter, r *http.Request) {
 		s.hasNP = hasTrack
 		s.np = NowPlaying{Title: title, Artist: artist, URI: uri, Cover: cover, Position: time.Duration(pos) * time.Millisecond,
 			Dur: time.Duration(dur) * time.Millisecond, Paused: paused, At: s.now(), Shuffle: shuf, Repeat: RepeatFromSDK(int(rep))}
-		s.tq.Played(uri) // the song that plays leaves the queue of Tunas
 		s.mu.Unlock()
 		if hasTrack && uri != "" && uri != prev {
+			s.tq.Advance(uri) // the song changed: the handed one that started leaves the queue of Tunas
 			s.trackChanged()
 		}
 	}
@@ -861,13 +872,17 @@ func (s *Service) queueTick() {
 	s.mu.Lock()
 	s.handing = true
 	s.mu.Unlock()
+	s.tq.MarkHandedURI(next.URI) // locked before the call: the owner cannot remove a song that is on its way
 	go func() {
 		defer func() { s.mu.Lock(); s.handing = false; s.mu.Unlock() }()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		status, _, err := s.call(ctx, http.MethodPost, "/me/player/queue", url.Values{"uri": {next.URI}, "device_id": {id}}, nil)
-		if err == nil && StatusCode(status) == "" {
-			s.tq.MarkHandedURI(next.URI)
+		if err != nil || StatusCode(status) != "" {
+			s.tq.Unhand(next.URI) // it did not reach Spotify: it can be removed again and is tried again
+			return
+		}
+		{
 			s.qmu.Lock()
 			s.qcache = queueCache{} // Spotify's queue changed
 			s.qmu.Unlock()
@@ -902,15 +917,21 @@ func (s *Service) Playing() bool {
 // callback closes it and starts the hidden player. Without Edge the default browser is used.
 func (s *Service) openLogin() {
 	s.mu.Lock()
-	if s.host != nil {
-		s.host.Stop()
+	old := s.host
+	s.host = nil
+	s.mu.Unlock()
+	if old != nil {
+		old.Stop()
 	}
+	s.mu.Lock()
 	h := s.mk()
 	s.host, s.showing = h, true
+	key := s.key
 	s.mu.Unlock()
-	if err := h.Start("http://"+Addr+"/login", true); err != nil {
+	loginURL := "http://" + Addr + "/login?k=" + key // the key of this run: another web page cannot restart a login
+	if err := h.Start(loginURL, true); err != nil {
 		s.log.Warn("music login window failed, the default browser is used", "err", err.Error())
-		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", "http://"+Addr+"/login").Start()
+		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", loginURL).Start()
 	}
 }
 

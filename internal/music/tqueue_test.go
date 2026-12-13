@@ -101,11 +101,9 @@ func TestHandedSongIsLockedAndSkippedByClear(t *testing.T) {
 	if _, _, ok := q.NextToHand(); ok {
 		t.Fatal("a handed song is not next to hand again")
 	}
-	if !q.Played("spotify:track:a") || q.Len() != 0 {
+	q.Advance("spotify:track:a")
+	if q.Len() != 0 {
 		t.Fatal("the song that plays leaves the queue")
-	}
-	if q.Played("spotify:track:a") {
-		t.Fatal("played twice")
 	}
 }
 
