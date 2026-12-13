@@ -176,3 +176,13 @@ func (s *Server) postCommand(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, CommandResult{Kind: "text", Text: text})
 	}
 }
+
+// LaptopCommandNames lists the names of the commands the bubble sends to the server (a test of
+// the agent checks that no command of its own takes one of these names).
+func LaptopCommandNames() []string {
+	var out []string
+	for n := range laptopCommands {
+		out = append(out, n)
+	}
+	return out
+}
