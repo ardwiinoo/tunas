@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -283,9 +285,12 @@ func (s *Service) audioTick() {
 		playing = false
 	}
 	s.audio.Tick(s.now(), playing, AudioActions{
-		Resume: func() { s.send(map[string]any{"cmd": "audio"}) },
-		Say:    s.say,
-		Log:    func(ev string) { s.log.Info("music " + ev) },
+		Resume: func() {
+			s.send(map[string]any{"cmd": "diag"}) // what the page sees, before it is resumed
+			s.send(map[string]any{"cmd": "audio"})
+		},
+		Say: s.say,
+		Log: func(ev string) { s.log.Info("music " + ev) },
 	})
 }
 
@@ -570,6 +575,10 @@ func (s *Service) event(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.log.Debug("music page", attrs...)
+	if e.Name == "media_diag" || e.Name == "eme_status" { // evidence for a silent player: flags, numbers and key statuses only
+		s.log.Info("music "+e.Name, diagAttrs(e.Data)...)
+		return
+	}
 	if e.Name == "widevine" {
 		if ok, _ := e.Data["ok"].(bool); !ok {
 			s.setState(Galat, ErrNoWidevine)
@@ -940,4 +949,28 @@ func (s *Service) Volume() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.vol
+}
+
+var diagWord = regexp.MustCompile(`^[a-z,-]{0,80}$`)
+
+// diagAttrs turns the data of a diagnostic event into log attributes: numbers, flags and short key statuses
+// (usable, output-restricted, ...). Anything else is dropped, so no title or address can pass.
+func diagAttrs(data map[string]any) []any {
+	keys := make([]string, 0, len(data))
+	for k := range data {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var out []any
+	for _, k := range keys {
+		switch v := data[k].(type) {
+		case float64, bool:
+			out = append(out, k, v)
+		case string:
+			if diagWord.MatchString(v) {
+				out = append(out, k, v)
+			}
+		}
+	}
+	return out
 }

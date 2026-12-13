@@ -2,6 +2,7 @@ package music
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -195,5 +196,13 @@ func TestStatusLineSaysAudioOutOrSilent(t *testing.T) {
 	}
 	if got := s.StatusLine(context.Background()); !strings.Contains(got, "audio: senyap") {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestDiagAttrsKeepOnlyNumbersFlagsAndKeyStatuses(t *testing.T) {
+	got := diagAttrs(map[string]any{"vol": 100.0, "muted": false, "statuses": "usable,output-restricted", "title": "Some Song 1", "url": "https://x/y"})
+	s := fmt.Sprint(got)
+	if strings.Contains(s, "Some") || strings.Contains(s, "https") || !strings.Contains(s, "output-restricted") || !strings.Contains(s, "vol") {
+		t.Fatalf("%v", got)
 	}
 }
