@@ -147,8 +147,8 @@ func TestNowCardShortLineAndAnimationsOff(t *testing.T) {
 	measure := Measurer(face)
 	now := time.Unix(5000, 0)
 	short, d := NewNowCard("Pendek", "Artis", nil, 1, now, true, 6, face, measure)
-	if short.Update != nil || d != 6*time.Second {
-		t.Fatalf("a short line moved or has a wrong time: %v", d)
+	if d != 6*time.Second || short.Update == nil || short.Moving(now.Add(SparkDuration)) {
+		t.Fatalf("a short line only has the sparkles at the start: %v", d)
 	}
 	long := strings.Repeat("Judul panjang ", 10)
 	off, d := NewNowCard(long, "Artis", nil, 1, now, false, 6, face, measure)
@@ -202,5 +202,31 @@ func TestNowCardHidesOnTimeHoldsUnderTheCursor(t *testing.T) {
 	c3, d3 := NewNowCard("Judul", "Artis", nil, 1, now, true, 6, face, measure)
 	if j.OfferCard(c3, now, true, d3) {
 		t.Fatal("taken while busy")
+	}
+}
+
+func TestNowCardSparklesOnlyAtTheStartAndChangePixels(t *testing.T) {
+	face, _ := NewFace(testFontPx)
+	measure := Measurer(face)
+	now := time.Unix(5000, 0)
+	c, _ := NewNowCard("Pendek", "Artis", nil, 1, now, true, 6, face, measure)
+	if !c.Moving(now) || !c.Moving(now.Add(SparkDuration-time.Millisecond)) {
+		t.Fatal("the sparkles must play for SparkDuration")
+	}
+	first := append([]byte(nil), c.Pix.Pix...)
+	c.Update(now.Add(SparkDuration / 3))
+	if string(first) == string(c.Pix.Pix) {
+		t.Fatal("a frame of the burst drew nothing")
+	}
+	c.Update(now.Add(SparkDuration + time.Second))
+	if string(first) != string(c.Pix.Pix) {
+		t.Fatal("after the burst the card is the card without stars")
+	}
+	if n := testing.AllocsPerRun(20, func() { c.Update(now.Add(SparkDuration / 2)); c.Update(now.Add(SparkDuration / 3)) }); n != 0 {
+		t.Fatalf("a frame allocates %v", n)
+	}
+	off, _ := NewNowCard("Pendek", "Artis", nil, 1, now, false, 6, face, measure)
+	if off.Update != nil {
+		t.Fatal("animations off: no sparkles")
 	}
 }
