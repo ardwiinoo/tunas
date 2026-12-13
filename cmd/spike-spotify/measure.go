@@ -53,6 +53,16 @@ func processSetByName(name string) (bytes int64, procs int, err error) {
 
 // killTree ends the processes of this run's profile (our own children only: the profile
 // directory is a temp directory made by this program).
+// breakdown is the same set grouped by the type of process (browser, renderer, gpu, ...) with the
+// working set and the private commit of each group, in MB: it tells why a total is what it is.
+func breakdown(profileDir string) (string, error) {
+	script := `$d = $env:SPIKE_DIR; Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($d) } | ForEach-Object { $t = 'browser'; if ($_.CommandLine -match '--type=([a-z-]+)') { $t = $Matches[1] }; [pscustomobject]@{T=$t; WS=$_.WorkingSetSize; PC=$_.PrivatePageCount} } | Group-Object T | ForEach-Object { "{0}:n={1},ws={2}MB,private={3}MB" -f $_.Name, $_.Count, [int](($_.Group | Measure-Object WS -Sum).Sum/1MB), [int](($_.Group | Measure-Object PC -Sum).Sum/1MB) }`
+	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.Env = append(os.Environ(), "SPIKE_DIR="+profileDir)
+	out, err := cmd.Output()
+	return strings.Join(strings.Fields(string(out)), " "), err
+}
+
 func killTree(profileDir string) {
 	if profileDir == "" {
 		return

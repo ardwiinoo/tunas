@@ -30,7 +30,7 @@ const addr = "127.0.0.1:8888" // the Redirect URI registered in the dashboard
 
 func main() {
 	var (
-		variant  = flag.String("host", "edge", "edge | edge-autoplay | webview2 | webview2-autoplay | none")
+		variant  = flag.String("host", "edge", "edge | edge-autoplay | edge-full | webview2 | webview2-autoplay | none")
 		probe    = flag.Bool("probe", false, "no login: check Widevine and measure the memory of an idle page, then stop")
 		show     = flag.Bool("show", false, "put the window on the screen (needed for the one click if autoplay is refused)")
 		cfgPath  = flag.String("config", "", "agent config.yaml (default %APPDATA%\\tunas\\config.yaml)")
@@ -133,6 +133,8 @@ func newHost(variant string, show bool) host {
 		return &edgeHost{show: show}
 	case "edge-autoplay":
 		return &edgeHost{show: show, autoplayFlag: true}
+	case "edge-full":
+		return &edgeHost{show: show, autoplayFlag: true, keepVisible: true}
 	case "webview2":
 		return &webviewHost{show: show}
 	case "webview2-autoplay":
@@ -163,7 +165,8 @@ func memLoop(ctx context.Context, log *slog.Logger, h host, every time.Duration)
 		case <-t.C:
 			b, n, err := workingSet(h.ProfileDir())
 			if err == nil {
-				log.Info("memory", "host_working_set_mb", b>>20, "processes", n)
+				bd, _ := breakdown(h.ProfileDir())
+				log.Info("memory", "host_working_set_mb", b>>20, "processes", n, "by_type", bd)
 			}
 		case <-ctx.Done():
 			return
@@ -197,7 +200,8 @@ loop:
 	if err != nil {
 		return err
 	}
-	log.Info("probe memory", "host_working_set_mb", b>>20, "processes", n, "idle_after_s", int(wait.Seconds()))
+	bd, _ := breakdown(h.ProfileDir())
+	log.Info("probe memory", "host_working_set_mb", b>>20, "processes", n, "idle_after_s", int(wait.Seconds()), "by_type", bd)
 	return nil
 }
 
@@ -257,7 +261,8 @@ func console(ctx context.Context, log *slog.Logger, s *server, h host) error {
 			case "mem":
 				if h != nil {
 					b, n, err := workingSet(h.ProfileDir())
-					log.Info("memory", "host_working_set_mb", b>>20, "processes", n, "err", errStr(err))
+					bd, _ := breakdown(h.ProfileDir())
+					log.Info("memory", "host_working_set_mb", b>>20, "processes", n, "by_type", bd, "err", errStr(err))
 				}
 				b, n, err := processSetByName("Spotify")
 				log.Info("memory of the Spotify desktop app", "working_set_mb", b>>20, "processes", n, "err", errStr(err))

@@ -33,6 +33,7 @@ func findEdge() (string, error) {
 // (or on it with -show).
 type edgeHost struct {
 	autoplayFlag bool
+	keepVisible  bool // flags so that a window off the screen is not treated as hidden
 	show         bool
 	dir          string
 	cmd          *exec.Cmd
@@ -54,6 +55,9 @@ func (h *edgeHost) Start(pageURL string) error {
 	}
 	if h.autoplayFlag {
 		args = append(args, "--autoplay-policy=no-user-gesture-required")
+	}
+	if h.keepVisible {
+		args = append(args, "--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding")
 	}
 	h.cmd = exec.Command(exe, args...)
 	return h.cmd.Start()
