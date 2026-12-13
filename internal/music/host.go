@@ -22,6 +22,17 @@ type edgeHost struct {
 	cmd *exec.Cmd
 	ws  WindowSystem // nil: the real one (Windows)
 	q   quiet
+	job *job // every process of the player is in it; closing it ends them all
+	// extra are flags added to the command line (the memory measurements try them one by one)
+	extra []string
+}
+
+// Pids are the processes of the player: the members of its Job, and no other process.
+func (h *edgeHost) Pids() []uint32 {
+	if h.job == nil {
+		return nil
+	}
+	return h.job.pids()
 }
 
 // ProfileDir is the profile of the player: its own, never the owner's Edge profile (their tabs, favourites and
@@ -39,7 +50,10 @@ func edgeArgs(pageURL, profile string, show bool) []string {
 	args := []string{"--app=" + pageURL, "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
 		"--window-size=320,240", "--autoplay-policy=no-user-gesture-required",
 		"--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
-		"--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"}
+		"--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
+		// Measured in 22f (docs/DECISIONS.md): these three took the window from 16 processes / 1400 MB to 9 / 535 MB
+		// and Widevine still loads. --disable-component-update is NOT here: it stops the Widevine module (no DRM, no audio).
+		"--disable-extensions", "--disable-sync", "--renderer-process-limit=1"}
 	if !show {
 		args = append(args, "--window-position=-32000,-32000")
 	}
@@ -71,9 +85,16 @@ func (h *edgeHost) Start(pageURL string, show bool) error {
 			return err
 		}
 	}
-	h.cmd = exec.Command(exe, edgeArgs(pageURL, h.dir, show)...)
+	h.cmd = exec.Command(exe, append(edgeArgs(pageURL, h.dir, show), h.extra...)...)
 	if err := h.cmd.Start(); err != nil {
 		return err
+	}
+	if j, err := newJob(); err == nil && j != nil { // the Job holds the process and, from now on, its children
+		if err := j.assign(uint32(h.cmd.Process.Pid)); err != nil {
+			j.close()
+		} else {
+			h.job = j
+		}
 	}
 	if !show { // the window is made off the screen; within a moment it is a hidden tool window
 		ws := h.ws
@@ -90,6 +111,8 @@ func (h *edgeHost) Start(pageURL string, show bool) error {
 // Stop ends the processes of this profile (our own children: the profile is found by its directory).
 func (h *edgeHost) Stop() {
 	h.q.halt()
+	h.job.close() // KILL_ON_JOB_CLOSE ends every process of the Job
+	h.job = nil
 	if h.dir == "" {
 		return
 	}

@@ -23,7 +23,7 @@ import (
 var pageHTML string
 
 // Addr is the loopback address registered as the Redirect URI in the Spotify dashboard.
-const Addr = "127.0.0.1:8888"
+var Addr = "127.0.0.1:8888" // only tests change it
 
 // Config is what the service needs.
 type Config struct {
